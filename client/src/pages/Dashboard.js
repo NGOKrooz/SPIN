@@ -102,12 +102,12 @@ export default function Dashboard() {
       </div>
       </div>
 
-      {/* Recent Updates, Movement Queue, Coverage Alerts - the ONLY region that scrolls */}
+      {/* Movement Queue, Recent Updates, Coverage Alerts - the ONLY region that scrolls */}
       <div className="flex-1 min-h-0 overflow-y-auto">
       <div className="space-y-6 pb-6">
-        <RecentUpdates />
-
         <MovementQueueBoard />
+
+        <RecentUpdates />
 
         <Card className="border-0 shadow-sm bg-white/70 backdrop-blur">
           <CardHeader>
