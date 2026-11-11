@@ -10,6 +10,10 @@ const {
   assignFirstUnit,
   getEligibleUnits,
 } = require('../services/dynamicAssignmentService');
+const { tenantScopedIt } = require('../test-support/tenantHarness');
+
+// Models are tenant-scoped; run every test body inside one test organization.
+const it = tenantScopedIt();
 
 jest.setTimeout(120000);
 

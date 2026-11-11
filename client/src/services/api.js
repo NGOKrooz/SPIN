@@ -1,40 +1,57 @@
 import axios from 'axios';
+import { resolveApiBaseUrl } from '../config/apiUrlRules';
 
-// API Base URL configuration
-// Production: Use Render backend URL
-// Development: Use localhost proxy or Render backend
+// API base URL comes from REACT_APP_API_URL (see config/apiUrlRules.js and
+// client/env.example). Development defaults to "/api" through the CRA proxy;
+// production builds must configure it explicitly and never target localhost.
+let apiConfigError = null;
 const getApiBaseUrl = () => {
-  const isLocalhost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-  
-  // Production (Vercel): Use Render backend
-  if (!isLocalhost) {
-    return 'https://spin-j3qw.onrender.com/api';
+  try {
+    return resolveApiBaseUrl({
+      configured: process.env.REACT_APP_API_URL,
+      isProductionBuild: process.env.NODE_ENV === 'production',
+      pageHostname: window.location.hostname,
+    });
+  } catch (err) {
+    apiConfigError = err;
+    console.error(err.message);
+    return null;
   }
-  
-  // Development: Check env var first, then default to localhost proxy
-  if (process.env.REACT_APP_API_URL) {
-    return process.env.REACT_APP_API_URL;
-  }
-  
-  // Development default: use localhost proxy
-  return '/api';
 };
 
-let API_BASE_URL = getApiBaseUrl();
-
-console.log('API Base URL configured:', API_BASE_URL, '(hostname:', window.location.hostname + ')');
+export const API_BASE_URL = getApiBaseUrl();
 
 const http = axios.create({
   baseURL: API_BASE_URL,
+  withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
   },
+});
+
+// CSRF token for the current session, held in memory only (never localStorage).
+let csrfToken = null;
+export const setCsrfToken = (token) => {
+  csrfToken = token || null;
+};
+
+http.interceptors.request.use((config) => {
+  // Misconfigured API URL: fail loudly instead of guessing a destination.
+  if (apiConfigError) {
+    return Promise.reject(new axios.Cancel(apiConfigError.message));
+  }
+  const method = (config.method || 'get').toLowerCase();
+  if (csrfToken && !['get', 'head', 'options'].includes(method)) {
+    config.headers['X-CSRF-Token'] = csrfToken;
+  }
+  return config;
 });
 
 // Response interceptor
 http.interceptors.response.use(
   (response) => response.data,
   (error) => {
+    const status = error.response?.status;
     const data = error.response?.data;
     let message = error.message;
     if (data) {
@@ -43,10 +60,25 @@ http.interceptors.response.use(
       else if (Array.isArray(data.errors)) message = data.errors.map(e => e.msg).join('; ');
       else message = JSON.stringify(data);
     }
-    console.error('API Error:', message);
-    return Promise.reject({ message });
+    const isSessionCheck = error.config?.url === '/auth/me';
+    if (status === 401 && !isSessionCheck) {
+      window.dispatchEvent(new CustomEvent('spin:unauthorized'));
+    }
+    return Promise.reject({
+      message,
+      status,
+      code: data?.code,
+      fieldErrors: data?.fieldErrors || null,
+    });
   }
 );
+
+// Builds an absolute URL for server-relative paths returned by the API (e.g. logos).
+export const resolveApiAssetUrl = (url) => {
+  if (!url || /^https?:/i.test(url)) return url;
+  const base = (API_BASE_URL || '').replace(/\/api\/?$/, '');
+  return `${base}${url}`;
+};
 
 // Interns API
 export const internsAPI = {
@@ -130,9 +162,40 @@ export const healthAPI = {
   check: () => http.get('/health'),
 };
 
-// Auth helpers
+// Authentication and account recovery
 export const authAPI = {
-  verifyAdmin: (adminPassword) => http.post('/auth/login', { adminPassword }),
+  me: () => http.get('/auth/me'),
+  login: (email, password) => http.post('/auth/login', { email, password }),
+  logout: () => http.post('/auth/logout'),
+  register: (data) => http.post('/auth/register', data),
+  forgotPassword: (email) => http.post('/auth/forgot-password', { email }),
+  resetPassword: (data) => http.post('/auth/reset-password', data),
+  changePassword: (data) => http.post('/auth/change-password', data),
+  verifyEmail: (token) => http.post('/auth/verify-email', { token }),
+  resendVerification: () => http.post('/auth/resend-verification'),
+  switchOrganization: (organizationId) => http.post('/auth/switch-organization', { organizationId }),
+};
+
+// Hospital workspace, staff and invitations
+export const organizationAPI = {
+  getCurrent: () => http.get('/organizations/current'),
+  update: (data) => http.patch('/organizations/current', data),
+  uploadLogo: (file) => {
+    const form = new FormData();
+    form.append('logo', file);
+    return http.put('/organizations/current/logo', form, { headers: { 'Content-Type': 'multipart/form-data' } });
+  },
+  removeLogo: () => http.delete('/organizations/current/logo'),
+  getMembers: () => http.get('/organizations/current/members'),
+  updateMember: (membershipId, data) => http.patch(`/organizations/current/members/${membershipId}`, data),
+  invite: (data) => http.post('/organizations/current/invitations', data),
+  revokeInvitation: (id) => http.delete(`/organizations/current/invitations/${id}`),
+  getAuditLog: () => http.get('/organizations/current/audit-log'),
+};
+
+export const invitationAPI = {
+  lookup: (token) => http.post('/invitations/lookup', { token }),
+  accept: (data) => http.post('/invitations/accept', data),
 };
 
 // Main API object with all endpoints
@@ -189,7 +252,6 @@ export const api = {
 
   // Health
   healthCheck: () => healthAPI.check(),
-  verifyAdmin: (key) => authAPI.verifyAdmin(key),
 };
 
 export default api;

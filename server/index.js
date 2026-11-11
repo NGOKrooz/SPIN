@@ -1,7 +1,7 @@
-const express = require('express');
-const cors = require('cors');
-const path = require('path');
-const fs = require('fs');
+// Record the real environment before dotenv adds server/.env values, so the
+// database guard can tell a deliberate deployment setting from a file default.
+const { snapshotEnvKeys, checkDatabaseTarget } = require('./config/databaseSafety');
+const preexistingEnvKeys = snapshotEnvKeys();
 require('dotenv').config();
 
 // Pin the process timezone to Lagos before any Date-based logic runs, so
@@ -12,7 +12,8 @@ require('dotenv').config();
 if (!process.env.TZ) {
   process.env.TZ = 'Africa/Lagos';
 }
-const { getAllowedOrigins, buildCorsOptions } = require('./config/cors');
+
+const { getAllowedOrigins } = require('./config/cors');
 
 // ═══════════════════════════════════════════════════════════
 // Production Environment Validation (Critical)
@@ -32,11 +33,14 @@ if (missingEnvVars.length > 0) {
   console.error('For deployment:');
   console.error('  1. Ensure MONGO_URI is set with MongoDB Atlas connection string');
   console.error('  2. Format: mongodb+srv://<username>:<password>@cluster.mongodb.net/spin?retryWrites=true&w=majority');
-  console.error('  3. ADMIN_PASSWORD is optional (recommended for production)');
   console.error('');
   console.error('═════════════════════════════════════════════════════════');
   console.error('');
   process.exit(1);
+}
+
+if (process.env.NODE_ENV === 'production' && !process.env.APP_URL) {
+  console.warn('⚠️  APP_URL is not set; password reset and invitation links will point at localhost.');
 }
 
 // Log startup configuration (without credentials)
@@ -45,234 +49,39 @@ console.log('🚀 SPIN Server Starting...');
 console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
 console.log(`📦 Environment: ${process.env.NODE_ENV || 'development'}`);
 console.log(`🔌 Port: ${process.env.PORT || 5000}`);
-console.log(`🗄️  Database: MongoDB Atlas`);
-console.log(`🔒 Admin Auth: ${process.env.ADMIN_PASSWORD ? 'Configured ✓' : 'Not Set ⚠️'}`);
+console.log(`🗄️  Database: ${checkDatabaseTarget(process.env.MONGO_URI, { preexistingKeys: preexistingEnvKeys }).target}`);
+console.log(`🔒 Auth: individual accounts, cookie sessions (SameSite=${process.env.COOKIE_SAMESITE || 'lax'})`);
+console.log(`✉️  Email: ${require('./auth/mailer').isConfigured() ? 'Configured ✓' : 'Not configured ⚠️'}`);
 console.log(`🔄 Auto-Rotation: ${process.env.AUTO_ROTATION !== 'false' ? 'Enabled' : 'Disabled'}`);
+console.log(`🌐 CORS allowed origins: ${getAllowedOrigins().join(', ')}`);
 console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
 console.log('');
 
-const app = express();
-const PORT = process.env.PORT || 5000;
-
-// Middleware - CORS configuration
-const allowedOrigins = getAllowedOrigins();
-const corsOptions = buildCorsOptions(allowedOrigins);
-
-console.log(`🌐 CORS allowed origins: ${allowedOrigins.join(', ')}`);
-
-app.use(cors(corsOptions));
-
-// Handle preflight
-app.options('*', cors(corsOptions));
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
-
-// Basic request logging to help diagnose errors in production
-app.use((req, res, next) => {
-  console.log(`[${new Date().toISOString()}] ${req.method} ${req.originalUrl}`);
-  next();
-});
-
-// CORS headers fallback for environments behind proxies
-app.use((req, res, next) => {
-  const origin = req.get('origin');
-  if (allowedOrigins.includes(origin)) {
-    res.header("Access-Control-Allow-Origin", origin);
-  }
-  res.header("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept");
-  res.header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, PATCH");
-  next();
-});
-
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'space3key';
-
-if (process.env.ADMIN_PASSWORD) {
-  console.log('🔐 Admin auth password is configured from environment variables.');
-} else {
-  console.warn('⚠️ Admin auth is using the fallback password because ADMIN_PASSWORD is not set.');
-}
-
-// Health check endpoint - define early so it's always available
-app.get('/api/health', (req, res) => {
-  res.json({ 
-    status: 'OK', 
-    message: 'SPIN API is running',
-    timestamp: new Date().toISOString()
-  });
-});
-
-// Auth helper: simple admin password verification
-app.post('/api/auth/login', (req, res) => {
-  if (!ADMIN_PASSWORD) {
-    return res.status(503).json({ error: 'Admin not configured' });
-  }
-
-  const { adminPassword } = req.body || {};
-  if (adminPassword !== ADMIN_PASSWORD) {
-    return res.status(403).json({ error: 'Invalid admin password' });
-  }
-
-  res.json({
-    success: true,
-    user: { role: 'admin' }
-  });
-});
-
-// Routes - wrap in try-catch to prevent server crash if route loading fails
-try {
-  app.use('/api/interns', require('./routes/interns'));
-  app.use('/api/patients', require('./routes/patients'));
-  app.use('/api/units', require('./routes/units'));
-  app.use('/api/rotations', require('./routes/rotations'));
-  app.use('/api/activity', require('./routes/activity'));
-  app.use('/api/activities', require('./routes/activity'));
-  app.use('/api/settings', require('./routes/settings').router);
-  app.use('/api/config', require('./routes/config'));
-  app.use('/api/dashboard', require('./routes/dashboard'));
-  console.log('✅ All routes loaded successfully');
-} catch (routeError) {
-  console.error('❌ Error loading routes:', routeError);
-  // Don't exit - health endpoint should still work
-  app.use('/api/*', (req, res) => {
-    res.status(500).json({ 
-      error: 'Route loading failed', 
-      message: process.env.NODE_ENV === 'development' ? routeError.message : 'Internal server error'
-    });
-  });
-}
-
-// Serve React build if it exists (works in production containers without NODE_ENV)
-const buildPath = path.join(__dirname, '../client/build');
-if (fs.existsSync(buildPath)) {
-  // Serve static files; prevent caching of HTML to avoid stale bundles
-  app.use(express.static(buildPath, {
-    setHeaders: (res, filePath) => {
-      if (filePath.endsWith('.html')) {
-        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-        res.setHeader('Pragma', 'no-cache');
-        res.setHeader('Expires', '0');
-      }
-    }
-  }));
-
-  // Non-API routes should serve the SPA
-  app.get('*', (req, res) => {
-    if (req.path.startsWith('/api')) {
-      return res.status(404).json({ error: 'Route not found' });
-    }
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-    res.setHeader('Pragma', 'no-cache');
-    res.setHeader('Expires', '0');
-    res.sendFile(path.join(buildPath, 'index.html'));
-  });
-} else {
-  // 404 handler when no frontend build is present
-  app.use('*', (req, res) => {
-    res.status(404).json({ error: 'Route not found' });
-  });
-}
-
-// Error handling middleware - must be last
-app.use((err, req, res, next) => {
-  console.error('GLOBAL ERROR:', err.stack || err);
-
-  // Don't send response if headers already sent
-  if (res.headersSent) {
-    return next(err);
-  }
-
-  res.status(500).json({
-    success: false,
-    message: err.message || 'Internal server error'
-  });
-});
-
-// 404 handler for API routes
-app.use('/api/*', (req, res) => {
-  res.status(404).json({ error: 'API route not found' });
-});
-
-// Initialize database and start server
+const { createApp } = require('./app');
 const connectDB = require('./config/database');
 
-let databaseReady = false;
+const PORT = process.env.PORT || 5000;
+const app = createApp();
 
-async function seedDefaultData() {
-  try {
-    const Unit = require('./models/Unit');
-    const Intern = require('./models/Intern');
-    const Rotation = require('./models/Rotation');
-
-    // Check if units collection is empty
-    const existingUnits = await Unit.find();
-    if (existingUnits.length === 0) {
-      console.log('🌱 Seeding default units...');
-      await Unit.create([
-        { name: 'General Medicine', order: 1, description: 'General medical unit' },
-        { name: 'Cardiology', order: 2, description: 'Heart and cardiovascular care' },
-        { name: 'Neurology', order: 3, description: 'Brain and nervous system' },
-        { name: 'Orthopedics', order: 4, description: 'Bones and joints' }
-      ]);
-      console.log('✅ Default units created');
-    } else {
-      console.log(`📊 Found ${existingUnits.length} existing units`);
-    }
-
-    // Check if interns collection is empty
-    const existingInterns = await Intern.find();
-    if (existingInterns.length === 0) {
-      console.log('🌱 Seeding sample interns...');
-      const units = await Unit.find();
-      if (units.length > 0) {
-        const intern1 = await Intern.create({
-          name: 'Alice Johnson',
-          startDate: new Date('2026-01-15'),
-        });
-        const intern2 = await Intern.create({
-          name: 'Bob Smith',
-          startDate: new Date('2026-02-01'),
-        });
-
-        console.log('✅ Sample interns created');
-      }
-    } else {
-      console.log(`📊 Found ${existingInterns.length} existing interns`);
-    }
-
-  } catch (error) {
-    console.error('❌ Seeding error:', error);
-    // Don't exit - continue with server startup
-  }
-}
-
+// Note: no data seeding and no migrations run at startup. New hospitals start
+// with an empty workspace; existing data is migrated only by the explicit
+// scripts in server/scripts/ (see MULTI_TENANCY.md).
 async function startServer() {
   try {
-    // Connect to MongoDB first
     console.log('\n📦 Connecting to MongoDB...');
-    await connectDB();
-    databaseReady = true;
+    await connectDB({ preexistingEnvKeys });
 
-    // Seed default data if collections are empty
-    await seedDefaultData();
-
-    // Start server
     const server = app.listen(PORT, '0.0.0.0', () => {
       console.log(`🚀 SPIN Server running on port ${PORT}`);
       console.log(`📊 Health check: http://localhost:${PORT}/api/health`);
     });
-    
-    // Handle server errors
+
     server.on('error', (err) => {
       console.error('❌ Server error:', err);
       if (err.code === 'EADDRINUSE') {
         console.error(`Port ${PORT} is already in use`);
         process.exit(1);
       }
-    });
-    
-    // Keep process alive and handle errors gracefully
-    app.on('error', (err) => {
-      console.error('Express error:', err);
     });
   } catch (error) {
     console.error('❌ Failed to start server:', error);
@@ -284,14 +93,11 @@ async function startServer() {
 // Handle unhandled promise rejections to prevent crashes
 process.on('unhandledRejection', (reason, promise) => {
   console.error('Unhandled Rejection at:', promise, 'reason:', reason);
-  // Don't exit, just log - keep server running
 });
 
 // Handle uncaught exceptions to prevent crashes
 process.on('uncaughtException', (error) => {
   console.error('Uncaught Exception:', error);
-  // Don't exit immediately - give it a chance to recover
 });
 
 startServer();
-

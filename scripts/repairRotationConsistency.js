@@ -1,3 +1,8 @@
+// Refuses non-local databases unless SPIN_ALLOW_REMOTE_DATABASE=true is set in
+// the real environment (not a .env file); see server/config/databaseSafety.js.
+const { snapshotEnvKeys: spinSnapshotEnvKeys, assertDatabaseTargetAllowed: spinAssertDatabaseTarget } = require('../server/config/databaseSafety');
+const SPIN_PREEXISTING_ENV = spinSnapshotEnvKeys();
+const spinGuardedUri = (uri) => { spinAssertDatabaseTarget(uri, { preexistingKeys: SPIN_PREEXISTING_ENV }); return uri; };
 const fs = require('fs');
 const path = require('path');
 
@@ -93,7 +98,7 @@ async function runRepair() {
     throw new Error('MONGO_URI environment variable not set');
   }
 
-  await mongoose.connect(uri, { retryWrites: true, w: 'majority' });
+  await mongoose.connect(spinGuardedUri(uri), { retryWrites: true, w: 'majority' });
 
   const interns = await Intern.find().lean();
   report.internsProcessed = interns.length;

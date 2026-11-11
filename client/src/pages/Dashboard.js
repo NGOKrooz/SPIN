@@ -9,8 +9,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../co
 import { api } from '../services/api';
 import RecentUpdates from '../components/RecentUpdates';
 import MovementQueueBoard from '../components/MovementQueueBoard';
+import HospitalLogo from '../components/HospitalLogo';
+import { useAuth } from '../contexts/AuthContext';
 
 export default function Dashboard() {
+  const { organization } = useAuth();
   const { data: interns, isLoading: internsLoading } = useQuery({
     queryKey: ['interns'],
     queryFn: () => api.getInterns(),
@@ -68,10 +71,17 @@ export default function Dashboard() {
       {/* Header */}
       <div className="space-y-4">
         <div className="rounded-2xl border border-gray-200 bg-white/70 p-5 shadow-sm backdrop-blur sm:p-6">
-          <div className="space-y-1">
-            <h1 className="text-2xl font-bold tracking-tight text-gray-900 sm:text-3xl">Internship Scheduler</h1>
-            <h2 className="text-base font-semibold text-gray-700 sm:text-lg">UNTH Ituku Ozalla</h2>
-            <p className="text-sm text-gray-500 sm:text-base">Physiotherapy Department</p>
+          <div className="flex items-center gap-4">
+            <HospitalLogo organization={organization} className="h-14 w-14 flex-shrink-0" />
+            <div className="min-w-0 space-y-1">
+              <h1 className="text-2xl font-bold tracking-tight text-gray-900 sm:text-3xl">
+                {(organization && organization.settings && organization.settings.dashboardTitle) || 'Internship Scheduler'}
+              </h1>
+              <h2 className="text-base font-semibold text-gray-700 sm:text-lg">{organization && organization.shortName}</h2>
+              {organization && organization.department && (
+                <p className="text-sm text-gray-500 sm:text-base">{organization.department}</p>
+              )}
+            </div>
           </div>
         </div>
 

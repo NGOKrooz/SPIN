@@ -15,9 +15,19 @@ describe('cors config', () => {
     process.env = originalEnv;
   });
 
-  it('includes the Railway frontend origin by default', () => {
+  // The Railway and Vercel frontends were retired as defaults in 5a72f72
+  // ("legacy — safe to remove once confirmed unused"); the Render service is
+  // the production frontend. Legacy hosts must now be configured explicitly.
+  it('includes the current Render production frontend by default, and not the retired legacy hosts', () => {
     const allowedOrigins = getAllowedOrigins();
-    expect(allowedOrigins).toContain('https://spin.up.railway.app');
+    expect(allowedOrigins).toContain('https://spin-j3qw.onrender.com');
+    expect(allowedOrigins).not.toContain('https://spin.up.railway.app');
+    expect(allowedOrigins).not.toContain('https://spin-interns.vercel.app');
+  });
+
+  it('allows a retired legacy host again only when it is configured', () => {
+    process.env.CORS_ALLOWED_ORIGINS = 'https://spin.up.railway.app';
+    expect(getAllowedOrigins()).toContain('https://spin.up.railway.app');
   });
 
   it('allows custom production origins from environment variables', () => {

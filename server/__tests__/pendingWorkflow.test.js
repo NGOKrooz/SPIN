@@ -8,10 +8,15 @@ const Rotation = require('../models/Rotation');
 const Unit = require('../models/Unit');
 const { ensureContinuousAssignment } = require('../services/dynamicAssignmentService');
 const { createManualRotation } = require('../services/rotationService');
+const { tenantScopedIt, bindTestTenant } = require('../test-support/tenantHarness');
+
+// Models are tenant-scoped; run every test body and request inside one test organization.
+const it = tenantScopedIt();
 
 function buildApp() {
   const app = express();
   app.use(express.json());
+  app.use(bindTestTenant());
   app.use('/api/interns', require('../routes/interns'));
   app.use('/api/rotations', require('../routes/rotations'));
   return app;
@@ -282,14 +287,13 @@ describe('pending workflow', () => {
     const refreshedIntern = await Intern.findById(intern._id).exec();
 
     expect(String(refreshedNextRotation.unit)).toBe(String(remainingUnit._id));
-    // FIX: reassignNextUnit only changes which unit is queued NEXT - the
-    // current rotation is still the same overdue, unconfirmed one, so the
-    // intern correctly stays 'pending' (see the FIX comment in
-    // reassignNextUnit itself). This assertion previously expected 'active',
-    // which was the OLD, since-corrected behavior; the code was fixed but
-    // this test was never updated to match.
-    expect(refreshedIntern.status).toBe('pending');
-    expect(refreshedIntern.currentUnit).toBeTruthy();
+    // Reassign is an explicit administrator movement (product decision, Nov
+    // 2026): it moves the intern into the chosen eligible unit immediately,
+    // reusing the queued rotation record, instead of only changing the queued
+    // unit and waiting for a separate Accept.
+    expect(refreshedNextRotation.status).toBe('active');
+    expect(refreshedIntern.status).toBe('active');
+    expect(String(refreshedIntern.currentUnit)).toBe(String(remainingUnit._id));
     expect(String(completedRotation.unit)).toBe(String(completedUnit._id));
   });
 });

@@ -1,15 +1,19 @@
 const mongoose = require('mongoose');
+const { assertDatabaseTargetAllowed } = require('./databaseSafety');
 
-const connectDB = async () => {
+const connectDB = async ({ preexistingEnvKeys = null } = {}) => {
   try {
     const mongoUri = process.env.MONGO_URI;
-    
+
     if (!mongoUri) {
       throw new Error('MONGO_URI environment variable is not set. Expected format: mongodb+srv://<username>:<password>@cluster.mongodb.net/spin?retryWrites=true&w=majority');
     }
 
+    // Refuses remote databases unless explicitly confirmed (see databaseSafety.js).
+    const { target } = assertDatabaseTargetAllowed(mongoUri, { preexistingKeys: preexistingEnvKeys });
+
     console.log('📌 Attempting MongoDB connection...');
-    console.log('🔗 Connecting to MongoDB Atlas...');
+    console.log(`🔗 Connecting to ${target} MongoDB...`);
     
     await mongoose.connect(mongoUri, {
       retryWrites: true,

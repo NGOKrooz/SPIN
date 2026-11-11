@@ -74,10 +74,10 @@ export default function ReassignNextModal({ confirmation, onClose, onSuccess }) 
           <div>
             <CardTitle className="flex items-center space-x-2">
               <RotateCcw className="h-5 w-5 text-blue-600" />
-              <span>Reassign Next Unit</span>
+              <span>Reassign and Move</span>
             </CardTitle>
             <CardDescription>
-              Change {confirmation.internName}'s upcoming unit from {nextUnitLabel}
+              Move {confirmation.internName} now to a different eligible unit instead of {nextUnitLabel}
             </CardDescription>
           </div>
           <Button variant="ghost" size="sm" onClick={onClose}>

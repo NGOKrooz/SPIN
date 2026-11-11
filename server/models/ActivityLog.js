@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const tenantPlugin = require('../tenancy/tenantPlugin');
 
 const ActivityLogSchema = new mongoose.Schema({
   type: { type: String, required: true },
@@ -11,5 +12,7 @@ const ActivityLogSchema = new mongoose.Schema({
   timestamp: { type: Date, default: Date.now },
   createdAt: { type: Date, default: Date.now }
 });
+
+ActivityLogSchema.plugin(tenantPlugin);
 
 module.exports = mongoose.model('ActivityLog', ActivityLogSchema);

@@ -1,5 +1,7 @@
 const fs = require('fs').promises;
 const path = require('path');
+// Snapshot first: a remote database must be confirmed in the real environment.
+const preexistingEnvKeys = require('../config/databaseSafety').snapshotEnvKeys();
 require('dotenv').config();
 
 const connectDB = require('../config/database');
@@ -40,7 +42,7 @@ function formatRotationIssues(rotation, unitsById) {
 }
 
 async function auditRotationIntegrity() {
-  await connectDB();
+  await connectDB({ preexistingEnvKeys });
   const unitsById = await loadUnits();
   const interns = await Intern.find().lean().exec();
 

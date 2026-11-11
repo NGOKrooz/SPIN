@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const tenantPlugin = require('../tenancy/tenantPlugin');
 
 const InternSchema = new mongoose.Schema({
   name: { type: String, required: true },
@@ -28,5 +29,7 @@ InternSchema.set('toObject', { virtuals: true });
 InternSchema.pre('save', function () {
   this.updatedAt = new Date();
 });
+
+InternSchema.plugin(tenantPlugin);
 
 module.exports = mongoose.model('Intern', InternSchema);

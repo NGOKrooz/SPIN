@@ -4,6 +4,12 @@ npm-debug.log
 .gitignore
 README.md
 .env
+# Never bake environment files (server/.env holds database credentials) or local
+# data into the image; configuration comes from the hosting platform.
+**/.env
+**/.env.*
+backup
+server/.dev-outbox
 .nyc_output
 coverage
 .DS_Store

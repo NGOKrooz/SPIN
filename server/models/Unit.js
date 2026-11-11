@@ -1,7 +1,8 @@
 const mongoose = require('mongoose');
+const tenantPlugin = require('../tenancy/tenantPlugin');
 
 const UnitSchema = new mongoose.Schema({
-  name: { type: String, required: true, unique: true },
+  name: { type: String, required: true },
   order: { type: Number, required: true },
   durationDays: { type: Number, default: 20 },
   capacity: { type: Number, default: 5 },
@@ -28,5 +29,9 @@ UnitSchema.set('toObject', { virtuals: true });
 UnitSchema.pre('save', function () {
   this.updatedAt = new Date();
 });
+
+UnitSchema.plugin(tenantPlugin);
+// Unit names are unique per organization, not globally.
+UnitSchema.index({ organizationId: 1, name: 1 }, { unique: true });
 
 module.exports = mongoose.model('Unit', UnitSchema);

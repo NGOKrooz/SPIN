@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const tenantPlugin = require('../tenancy/tenantPlugin');
 
 const SpinRecordSchema = new mongoose.Schema({
   intern: { type: mongoose.Schema.Types.ObjectId, ref: 'Intern', default: null },
@@ -11,5 +12,7 @@ const SpinRecordSchema = new mongoose.Schema({
   created_at: { type: Date, default: Date.now, index: true },
   createdAt: { type: Date, default: Date.now },
 });
+
+SpinRecordSchema.plugin(tenantPlugin);
 
 module.exports = mongoose.model('SpinRecord', SpinRecordSchema);

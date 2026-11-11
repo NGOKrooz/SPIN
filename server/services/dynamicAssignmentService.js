@@ -58,44 +58,61 @@ const getRotationWindow = (startDateLike, durationLike) => {
   };
 };
 
-const getRotationManualExtensionDays = (rotation) => {
-  const rawManual = Number(rotation?.manualExtensionDays);
-  const rawAuto = Number(rotation?.autoExtensionDays);
-  const totalExtensionDays = Number(rotation?.extensionDays);
+// Extension days are derived from facts that reads never change, so computing
+// them any number of times gives the same answer:
+//  - manual: how far the rotation's planned dates run beyond the unit's base
+//    duration (Extend / remove-extension move endDate; nothing else does)
+//  - auto: whole days today is past the planned end date
+// FIX: these used to fall back to the stored extensionDays total as the
+// "manual" part. The split fields were never persisted (they were missing
+// from the Rotation schema), so every read re-added the overdue days.
 
-  if (Number.isFinite(rawManual) && rawManual >= 0 && Number.isFinite(rawAuto) && rawAuto >= 0) {
-    if (rawManual === 0 && rawAuto === 0 && Number.isFinite(totalExtensionDays) && totalExtensionDays > 0) {
-      return totalExtensionDays;
-    }
-    return rawManual;
-  }
+const wholeDaysBetween = (from, to) => Math.round((startOfDay(to).getTime() - startOfDay(from).getTime()) / DAY_IN_MS);
 
-  if (Number.isFinite(rawManual) && rawManual >= 0) {
-    return rawManual;
-  }
-
-  if (Number.isFinite(totalExtensionDays) && totalExtensionDays >= 0) {
-    return totalExtensionDays;
-  }
-
-  return 0;
+const getPlannedLengthDays = (rotation) => {
+  if (!rotation?.startDate || !rotation?.endDate) return null;
+  const days = wholeDaysBetween(rotation.startDate, rotation.endDate) + 1;
+  return Number.isFinite(days) && days > 0 ? days : null;
 };
 
-const getRotationAutoExtensionDays = (rotation) => {
-  const rawAuto = Number(rotation?.autoExtensionDays);
-  if (Number.isFinite(rawAuto) && rawAuto >= 0) {
-    return rawAuto;
-  }
-  return 0;
+// The rotation's base duration: stored baseDuration, else the unit's configured
+// duration (never the 20-day default, which would invent an extension).
+const getRotationBaseDuration = (rotation, unitDoc = null) => {
+  const stored = Number(rotation?.baseDuration);
+  if (Number.isFinite(stored) && stored > 0) return stored;
+  // A populated unit document carries durationDays; a bare ObjectId does not.
+  const unit = unitDoc || (rotation?.unit && rotation.unit.durationDays !== undefined ? rotation.unit : null);
+  const configured = Number(unit?.durationDays ?? unit?.duration ?? unit?.duration_days);
+  return Number.isFinite(configured) && configured > 0 ? configured : null;
 };
 
-const getRotationTotalExtensionDays = (rotation) => {
-  if (rotation?.manualExtensionDays !== undefined || rotation?.autoExtensionDays !== undefined) {
-    return getRotationManualExtensionDays(rotation) + getRotationAutoExtensionDays(rotation);
-  }
-  const rawExtensionDays = Number(rotation?.extensionDays);
-  return Number.isFinite(rawExtensionDays) && rawExtensionDays >= 0 ? rawExtensionDays : 0;
+// Looks the unit up when the rotation has no baseDuration (older records).
+async function resolveRotationBaseDuration(rotation) {
+  const direct = getRotationBaseDuration(rotation);
+  if (direct) return direct;
+  const unitId = rotation?.unit?._id || rotation?.unit;
+  if (!unitId) return null;
+  const unit = await Unit.findById(unitId).select('durationDays').lean().exec();
+  return getRotationBaseDuration(rotation, unit);
+}
+
+const getRotationManualExtensionDays = (rotation, baseDuration = getRotationBaseDuration(rotation)) => {
+  const planned = getPlannedLengthDays(rotation);
+  if (planned && baseDuration) return Math.max(0, planned - baseDuration);
+  // Not derivable (missing dates or unit duration): use a stored split value only,
+  // never the combined total (that is what used to compound).
+  const stored = Number(rotation?.manualExtensionDays);
+  return Number.isFinite(stored) && stored >= 0 ? stored : 0;
 };
+
+const getRotationAutoExtensionDays = (rotation, today = new Date()) => {
+  if (!rotation?.endDate) return 0;
+  return Math.max(0, wholeDaysBetween(rotation.endDate, today));
+};
+
+const getRotationTotalExtensionDays = (rotation, { baseDuration, today } = {}) => (
+  getRotationManualExtensionDays(rotation, baseDuration) + getRotationAutoExtensionDays(rotation, today)
+);
 
 const shiftFutureRotations = async (internId, pivotEndDate, dayDelta, excludeRotationIds = []) => {
   if (!pivotEndDate || !Number.isFinite(Number(dayDelta)) || dayDelta === 0) return;
@@ -365,6 +382,9 @@ async function ensureContinuousAssignment(internId, now = new Date()) {
       console.error('[MUTATION_TRACE] trace error in ensureContinuousAssignment', err);
     }
 
+    // Needed to separate a manual extension from the planned base duration.
+    const baseDuration = await resolveRotationBaseDuration(activeRotation);
+
     if (startDate && today < startDate) {
       activeRotation.status = 'upcoming';
       await activeRotation.save();
@@ -418,12 +438,12 @@ async function ensureContinuousAssignment(internId, now = new Date()) {
       if (nextPlannedRotation) {
         console.warn(`[MOVEMENT BLOCKED]\nsource: refresh\nintern: ${intern._id.toString()}\nreason: automatic transitions disabled`);
         trace('ensureContinuousAssignment:blocking_overdue_with_next', internId, { active: { id: activeRotation._id.toString(), unit: activeRotation.unit?.toString?.() }, nextPlannedRotation: { id: nextPlannedRotation._id.toString(), unit: nextPlannedRotation.unit?.toString?.() } });
-        const overdueDays = Math.max(0, Math.floor((today.getTime() - endDate.getTime()) / DAY_IN_MS));
-        const manualExtensionDays = getRotationManualExtensionDays(activeRotation);
-        // --- FIX #2: overdueDays was computed but never actually stored anywhere,
-        // so the "25/21 days" style auto-growing counter could never move. Math.max
-        // guards against ever ticking backwards.
-        const autoExtensionDays = Math.max(getRotationAutoExtensionDays(activeRotation), overdueDays);
+        // Both parts are derived from the rotation's dates (see the helpers above),
+        // so repeated reads store the same values instead of compounding them.
+        // The automatic part is days past the planned end; it shrinks
+        // legitimately when Extend moves the end date later.
+        const manualExtensionDays = getRotationManualExtensionDays(activeRotation, baseDuration);
+        const autoExtensionDays = getRotationAutoExtensionDays(activeRotation, today);
 
         activeRotation.manualExtensionDays = manualExtensionDays;
         activeRotation.autoExtensionDays = autoExtensionDays;
@@ -464,22 +484,26 @@ async function ensureContinuousAssignment(internId, now = new Date()) {
       // the future nor overdue, i.e. a normal in-progress assignment) is now
       // always 'active'. Extension day NUMBERS below are still tracked and
       // displayed (e.g. "22/21 days") — they just don't change the status word.
-      const activeExtensionDays = getRotationTotalExtensionDays(activeRotation);
+      const manualExtensionDays = getRotationManualExtensionDays(activeRotation, baseDuration);
+      const autoExtensionDays = getRotationAutoExtensionDays(activeRotation, today);
+      const activeExtensionDays = manualExtensionDays + autoExtensionDays;
       const desiredStatus = 'active';
       const currentUnitId = activeRotation.unit?.toString?.() || null;
       const hasChanges = String(intern.currentUnit || '') !== String(currentUnitId || '')
         || intern.status !== desiredStatus
         || Number(intern.extensionDays || 0) !== activeExtensionDays
-        || Number(intern.manualExtensionDays || 0) !== getRotationManualExtensionDays(activeRotation)
-        || Number(intern.autoExtensionDays || 0) !== getRotationAutoExtensionDays(activeRotation);
+        || Number(intern.manualExtensionDays || 0) !== manualExtensionDays
+        || Number(intern.autoExtensionDays || 0) !== autoExtensionDays;
 
       if (hasChanges) {
         intern.currentUnit = activeRotation.unit || null;
         intern.status = desiredStatus;
-        intern.manualExtensionDays = getRotationManualExtensionDays(activeRotation);
-        intern.autoExtensionDays = getRotationAutoExtensionDays(activeRotation);
+        intern.manualExtensionDays = manualExtensionDays;
+        intern.autoExtensionDays = autoExtensionDays;
         intern.extensionDays = activeExtensionDays;
-        intern.totalExtensionDays = getRotationTotalExtensionDays(activeRotation);
+        // FIX: intern.totalExtensionDays is the banked total across completed
+        // rotations (added to by Accept and Extend). A read used to overwrite it
+        // with only the current rotation's figure.
         await intern.save();
       }
 
@@ -562,4 +586,7 @@ module.exports = {
   ensureContinuousAssignment,
   getEligibleUnits,
   getUnitDuration,
+  resolveRotationBaseDuration,
+  getRotationManualExtensionDays,
+  getRotationAutoExtensionDays,
 };

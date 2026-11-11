@@ -8,37 +8,61 @@ const defaultOrigins = [
   'http://127.0.0.1:5000',
 ];
 
+// Request headers the frontend sends. X-CSRF-Token carries the session's CSRF
+// token on state-changing requests; without it here, cross-origin preflights fail.
+const allowedHeaders = ['Origin', 'X-Requested-With', 'Content-Type', 'Accept', 'Authorization', 'X-CSRF-Token'];
+
+// Compares origins as scheme://host[:port]: lowercased, no trailing slash
+// (some proxies send "http://localhost:5000/"). A bare host from configuration
+// (e.g. Render's `property: host`) is treated as https.
+const normalizeOrigin = (value) => {
+  if (!value) return '';
+  let origin = String(value).trim().replace(/\/+$/, '');
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(origin)) origin = `https://${origin}`;
+  return origin.toLowerCase();
+};
+
 const parseAllowedOrigins = (value) => {
   if (!value) return [];
   return value
     .split(',')
-    .map((item) => item.trim())
+    .map((item) => normalizeOrigin(item))
     .filter(Boolean);
 };
 
 const getAllowedOrigins = () => {
-  const configuredOrigins = parseAllowedOrigins(process.env.CORS_ALLOWED_ORIGINS || process.env.FRONTEND_URL || process.env.CLIENT_URL || '');
-  return Array.from(new Set([...configuredOrigins, ...defaultOrigins]));
+  const configuredOrigins = [
+    process.env.CORS_ALLOWED_ORIGINS,
+    process.env.CORS_ORIGIN,
+    process.env.FRONTEND_URL,
+    process.env.CLIENT_URL,
+  ].flatMap((value) => parseAllowedOrigins(value || ''));
+  return Array.from(new Set([...configuredOrigins, ...defaultOrigins.map(normalizeOrigin)]));
 };
 
-const buildCorsOptions = (allowedOrigins = getAllowedOrigins()) => ({
-  origin: (origin, callback) => {
-    if (!origin || allowedOrigins.includes(origin)) {
-      return callback(null, true);
-    }
+const buildCorsOptions = (allowedOrigins = getAllowedOrigins()) => {
+  const allowed = new Set(allowedOrigins.map(normalizeOrigin));
+  return {
+    origin: (origin, callback) => {
+      if (!origin || allowed.has(normalizeOrigin(origin))) {
+        return callback(null, true);
+      }
 
-    console.warn(`Blocked CORS origin: ${origin}`);
-    return callback(new Error('CORS not allowed'));
-  },
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-  allowedHeaders: ['Origin', 'X-Requested-With', 'Content-Type', 'Accept', 'Authorization'],
-  credentials: true,
-  optionsSuccessStatus: 204,
-  preflightContinue: false,
-});
+      console.warn(`Blocked CORS origin: ${origin}`);
+      return callback(new Error('CORS not allowed'));
+    },
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
+    allowedHeaders,
+    credentials: true,
+    optionsSuccessStatus: 204,
+    preflightContinue: false,
+  };
+};
 
 module.exports = {
   defaultOrigins,
+  allowedHeaders,
+  normalizeOrigin,
   parseAllowedOrigins,
   getAllowedOrigins,
   buildCorsOptions,

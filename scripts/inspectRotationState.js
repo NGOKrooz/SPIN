@@ -1,3 +1,8 @@
+// Refuses non-local databases unless SPIN_ALLOW_REMOTE_DATABASE=true is set in
+// the real environment (not a .env file); see server/config/databaseSafety.js.
+const { snapshotEnvKeys: spinSnapshotEnvKeys, assertDatabaseTargetAllowed: spinAssertDatabaseTarget } = require('../server/config/databaseSafety');
+const SPIN_PREEXISTING_ENV = spinSnapshotEnvKeys();
+const spinGuardedUri = (uri) => { spinAssertDatabaseTarget(uri, { preexistingKeys: SPIN_PREEXISTING_ENV }); return uri; };
 const path = require('path');
 const mongoose = require(path.join(__dirname, '..', 'server', 'node_modules', 'mongoose'));
 require(path.join(__dirname, '..', 'server', 'node_modules', 'dotenv')).config({ path: path.join(__dirname, '..', 'server', '.env') });
@@ -9,7 +14,7 @@ const Intern = require('../server/models/Intern');
   try {
     const uri = process.env.MONGO_URI;
     if (!uri) throw new Error('MONGO_URI not set');
-    await mongoose.connect(uri, { retryWrites: true, w: 'majority' });
+    await mongoose.connect(spinGuardedUri(uri), { retryWrites: true, w: 'majority' });
 
     const wf = await Rotation.countDocuments({ workflowState: { $exists: true } });
     const inv = await Rotation.countDocuments({ status: { $nin: ['active', 'upcoming', 'completed'] } });

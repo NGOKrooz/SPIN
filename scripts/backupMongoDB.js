@@ -1,3 +1,8 @@
+// Refuses non-local databases unless SPIN_ALLOW_REMOTE_DATABASE=true is set in
+// the real environment (not a .env file); see server/config/databaseSafety.js.
+const { snapshotEnvKeys: spinSnapshotEnvKeys, assertDatabaseTargetAllowed: spinAssertDatabaseTarget } = require('../server/config/databaseSafety');
+const SPIN_PREEXISTING_ENV = spinSnapshotEnvKeys();
+const spinGuardedUri = (uri) => { spinAssertDatabaseTarget(uri, { preexistingKeys: SPIN_PREEXISTING_ENV }); return uri; };
 const fs = require('fs');
 const path = require('path');
 
@@ -19,7 +24,7 @@ require(path.join(serverModules, 'dotenv')).config({ path: './server/.env' });
     const backupDir = path.join(backupRoot, `pre-migration-${timestamp}`);
     fs.mkdirSync(backupDir, { recursive: true });
 
-    await mongoose.connect(uri, { retryWrites: true, w: 'majority' });
+    await mongoose.connect(spinGuardedUri(uri), { retryWrites: true, w: 'majority' });
     const db = mongoose.connection.db;
     const collections = await db.listCollections().toArray();
 

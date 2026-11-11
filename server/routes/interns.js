@@ -7,7 +7,7 @@ const Rotation = require('../models/Rotation');
 const Unit = require('../models/Unit');
 const { ensureInternStatusIsCorrect } = require('../services/internService');
 const { ACTIVITY_TYPES, logActivityEventSafe } = require('../services/recentUpdatesService');
-const { createExtensionReason } = require('../services/extensionService');
+const { createExtensionReason, getBankedExtensionDays } = require('../services/extensionService');
 const { buildInternView, buildInternViews } = require('../services/internViewService');
 const { calculateInternExtensionDays } = require('../services/extensionCalculationService');
 const {
@@ -20,10 +20,21 @@ const {
   ensureContinuousAssignment,
   getEligibleUnits,
   getCompletedUnitIds,
+  getRotationManualExtensionDays,
+  getRotationAutoExtensionDays,
 } = require('../services/dynamicAssignmentService');
 const { updateBatchStats } = require('./dashboard');
 
 const router = express.Router();
+
+// Every /:id route: an intern that does not exist in the caller's organization
+// (lookups are tenant-scoped) is a 404, not a 500 from deeper processing.
+router.param('id', async (req, res, next, id) => {
+  if (!(await Intern.exists({ _id: id }).catch(() => null))) {
+    return res.status(404).json({ error: 'Intern not found' });
+  }
+  return next();
+});
 
 const DEFAULT_ROTATION_DURATION_DAYS = 20;
 const DAY_IN_MS = 1000 * 60 * 60 * 24;
@@ -268,6 +279,9 @@ const recalculateInternTimelineFromStartDate = async (intern, newStartDate, toda
     currentRotation.extensionDays = 0;
     currentRotation.manualExtensionDays = 0;
     currentRotation.autoExtensionDays = 0;
+    // The bank keeps what was banked (see below); this rotation's re-planned
+    // timeline starts with nothing banked against it.
+    currentRotation.bankedExtensionDays = 0;
   }
   await currentRotation.save();
 
@@ -418,6 +432,11 @@ const syncInternRotationStates = async (internId) => {
       // dashboard (or any endpoint) disagree with whichever one a given
       // query happened to resolve as "current".
       nextStatus = 'completed';
+    } else if (activeRotationId && nextStatus === 'upcoming') {
+      // The intern still has a current assignment (possibly overdue and
+      // awaiting confirmation). A queued rotation must not be started or
+      // completed by date: only acceptMovement / reassignNextUnit move interns.
+      nextStatus = 'upcoming';
     } else if (startDate > now) {
       nextStatus = 'upcoming';
     } else if (endDate < now) {
@@ -798,6 +817,10 @@ router.get('/:id/eligible-reassign-units', async (req, res) => {
 // GET /api/interns/:id - Get a single intern
 router.get('/:id', async (req, res) => {
   try {
+    // Tenant-scoped: another organization's intern id is reported as not found.
+    if (!(await Intern.exists({ _id: req.params.id }).catch(() => null))) {
+      return res.status(404).json({ error: 'Intern not found' });
+    }
     await syncInternRotationStates(req.params.id);
     const internView = await buildInternView(req.params.id);
     res.json(internView);
@@ -1042,6 +1065,11 @@ router.post('/:id/reassign', async (req, res) => {
     current.unit = selectedUnit._id;
     current.baseDuration = selectedUnitDuration;
     current.extensionDays = 0;
+    current.manualExtensionDays = 0;
+    current.autoExtensionDays = 0;
+    // As with a start-date change: the bank is left as it is, and the new unit's
+    // timeline starts with nothing banked against it.
+    current.bankedExtensionDays = 0;
     current.duration = selectedUnitDuration;
     current.startDate = preservedStartDate;
     current.endDate = recalculateEndDate(current.startDate, selectedUnitDuration);
@@ -1159,12 +1187,17 @@ router.post('/:id/extend', async (req, res) => {
       rotation.extensionDays = Math.max(0, Number(rotation.duration || DEFAULT_ROTATION_DURATION_DAYS) - unitBaseDuration);
     }
 
+    // Read before this extension's reason is logged (older rotations reconstruct
+    // their banked days from that log). These days are banked below, once.
+    const alreadyBanked = (await getBankedExtensionDays(rotation)).days;
+
     rotation.extensionDays = Number(rotation.extensionDays || 0) + days;
     const totalDuration = rotation.baseDuration + rotation.extensionDays;
 
     if (!Number.isFinite(totalDuration) || totalDuration <= 0) {
       return res.status(400).json({ error: 'Extension results in invalid rotation duration' });
     }
+    rotation.bankedExtensionDays = alreadyBanked + days;
 
     rotation.duration = totalDuration;
     rotation.endDate = recalculateEndDate(rotation.startDate, totalDuration);
@@ -1269,11 +1302,20 @@ router.post('/:id/remove-extension', async (req, res) => {
       rotation.extensionDays = Math.max(0, Number(rotation.duration || DEFAULT_ROTATION_DURATION_DAYS) - unitBaseDuration);
     }
 
-    const currentExtensionDays = Number(rotation.extensionDays || 0);
-    const removeDays = Math.min(days, currentExtensionDays);
+    // Only approved (manual) extension days can be removed; automatic overdue
+    // days are time actually spent and are not an extension to reverse.
+    const isCompleted = rotation.status === 'completed';
+    const storedManual = Number(rotation.manualExtensionDays);
+    const manualDays = isCompleted && Number.isFinite(storedManual) && storedManual >= 0
+      ? storedManual
+      : getRotationManualExtensionDays(rotation, rotation.baseDuration);
+    const removeDays = Math.min(days, manualDays);
+    const remainingManual = manualDays - removeDays;
 
-    rotation.extensionDays = Math.max(0, currentExtensionDays - removeDays);
-    const totalDuration = rotation.baseDuration + rotation.extensionDays;
+    // Completed rotations keep their recorded overdue days in their dates;
+    // active ones are re-planned as base + remaining manual days.
+    const keptAutoDays = isCompleted ? Math.max(0, Number(rotation.extensionDays || 0) - manualDays) : 0;
+    const totalDuration = rotation.baseDuration + remainingManual + keptAutoDays;
 
     if (!Number.isFinite(totalDuration) || totalDuration <= 0) {
       return res.status(400).json({ error: 'Removal results in invalid rotation duration' });
@@ -1281,6 +1323,14 @@ router.post('/:id/remove-extension', async (req, res) => {
 
     rotation.duration = totalDuration;
     rotation.endDate = recalculateEndDate(rotation.startDate, totalDuration);
+    rotation.manualExtensionDays = remainingManual;
+    rotation.autoExtensionDays = isCompleted ? keptAutoDays : getRotationAutoExtensionDays(rotation);
+    rotation.extensionDays = rotation.manualExtensionDays + rotation.autoExtensionDays;
+
+    // Reverse only what Extend actually banked for this rotation.
+    const alreadyBanked = (await getBankedExtensionDays(rotation)).days;
+    const unbankDays = Math.min(removeDays, alreadyBanked);
+    rotation.bankedExtensionDays = alreadyBanked - unbankDays;
     await rotation.save();
 
     if (rotation.status === 'active') {
@@ -1288,8 +1338,10 @@ router.post('/:id/remove-extension', async (req, res) => {
       // this active rotation's endDate, which was already saved above.
     }
 
-    const internExtensionDays = Number(intern.extensionDays || 0);
-    intern.extensionDays = Math.max(0, internExtensionDays - removeDays);
+    intern.extensionDays = isCompleted
+      ? Math.max(0, Number(intern.extensionDays || 0) - removeDays)
+      : rotation.extensionDays;
+    intern.totalExtensionDays = Math.max(0, Number(intern.totalExtensionDays || 0) - unbankDays);
     // FIX (status model): 'extended' removed — only active, pending, completed.
     // Preserve 'pending' if that's already the intern's state; otherwise 'active'.
     intern.status = String(intern.status || '').trim().toLowerCase() === 'pending' ? 'pending' : 'active';

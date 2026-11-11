@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const tenantPlugin = require('../tenancy/tenantPlugin');
 
 const PatientSchema = new mongoose.Schema({
   name: { type: String, required: true, trim: true },
@@ -23,5 +24,7 @@ PatientSchema.pre('save', function () {
     this.dischargedAt = null;
   }
 });
+
+PatientSchema.plugin(tenantPlugin);
 
 module.exports = mongoose.model('Patient', PatientSchema);

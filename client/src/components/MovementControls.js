@@ -30,7 +30,7 @@ export default function MovementControls({
       </button>
       <button
         className="flex items-center justify-center gap-2 flex-1 px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-        title="Reassign to different unit before movement"
+        title="Move to a different eligible unit instead"
         onClick={() => enabled && onReassign?.(item)}
         disabled={!enabled || reassignPending}
       >

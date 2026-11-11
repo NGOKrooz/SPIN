@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const tenantPlugin = require('../tenancy/tenantPlugin');
 
 const ExtensionReasonSchema = new mongoose.Schema({
   intern: { type: mongoose.Schema.Types.ObjectId, ref: 'Intern', required: true },
@@ -6,5 +7,7 @@ const ExtensionReasonSchema = new mongoose.Schema({
   reason: { type: String, default: '' },
   createdAt: { type: Date, default: Date.now }
 });
+
+ExtensionReasonSchema.plugin(tenantPlugin);
 
 module.exports = mongoose.model('ExtensionReason', ExtensionReasonSchema);

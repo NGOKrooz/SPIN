@@ -2,7 +2,14 @@ const { startOfDay, addDays, isAfter } = require('date-fns');
 const Rotation = require('../models/Rotation');
 const Unit = require('../models/Unit');
 const Intern = require('../models/Intern');
-const { getEligibleUnits, getUnitDuration } = require('./dynamicAssignmentService');
+const {
+  getEligibleUnits,
+  getUnitDuration,
+  resolveRotationBaseDuration,
+  getRotationManualExtensionDays,
+  getRotationAutoExtensionDays,
+} = require('./dynamicAssignmentService');
+const { getBankedExtensionDays } = require('./extensionService');
 
 const DEFAULT_ROTATION_DURATION_DAYS = 20;
 
@@ -140,9 +147,25 @@ async function deleteRotation(rotationId) {
   return await Rotation.findByIdAndDelete(rotationId).exec();
 }
 
-async function acceptMovement(internId) {
-  const intern = await Intern.findById(internId).exec();
-  if (!intern) throw new Error('Intern not found');
+// Movement errors carry the HTTP status the route should answer with.
+class MovementError extends Error {
+  constructor(message, status) {
+    super(message);
+    this.status = status;
+  }
+}
+
+// A movement is due once the current rotation's planned end has passed
+// (ensureContinuousAssignment marks such rotations 'pending_confirmation').
+function isMovementDue(activeRotation, today = startOfDay(new Date())) {
+  if (activeRotation.workflowState === 'pending_confirmation') return true;
+  return Boolean(activeRotation.endDate) && startOfDay(activeRotation.endDate) < today;
+}
+
+// Loads and validates everything an explicit movement (accept / reassign) needs.
+async function loadDueMovement(internId) {
+  const intern = await Intern.findById(internId).exec().catch(() => null);
+  if (!intern) throw new MovementError('Intern not found', 404);
 
   // FIX: this used to sort ascending, so findOne picked the OLDEST 'active'
   // rotation. ensureContinuousAssignment (which keeps intern.currentUnit
@@ -159,7 +182,8 @@ async function acceptMovement(internId) {
     .populate('unit')
     .sort({ startDate: -1 })
     .exec();
-  if (!activeRotation) throw new Error('No active rotation available to accept');
+  if (!activeRotation) throw new MovementError('This intern has no current rotation to move from', 409);
+  if (!isMovementDue(activeRotation)) throw new MovementError('This intern is not due to move yet', 409);
 
   const nextRotation = await Rotation.findOne({
     intern: intern._id,
@@ -168,8 +192,14 @@ async function acceptMovement(internId) {
     .populate('unit')
     .sort({ startDate: 1 })
     .exec();
-  if (!nextRotation) throw new Error('No next rotation available to activate');
+  if (!nextRotation) throw new MovementError('No next rotation available to activate', 409);
 
+  return { intern, activeRotation, nextRotation };
+}
+
+// Moves the intern from activeRotation into nextRotation (in `unit`).
+// Shared by accept and reassign so both complete, activate and bank identically.
+async function activateNextRotation({ intern, activeRotation, nextRotation, unit }) {
   // FIX: activate the next rotation BEFORE marking the old one completed.
   // Previously this saved activeRotation as 'completed' first, then nextRotation
   // as 'active' second — for the gap between those two writes, this intern had
@@ -183,17 +213,51 @@ async function acceptMovement(internId) {
   // Reordering removes the zero-active window entirely: there's now a brief
   // moment with TWO active rotations instead, which resolveCurrentAssignment
   // handles fine (it just takes the first match).
-  const nextDuration = getUnitDuration(nextRotation.unit);
+  const nextDuration = getUnitDuration(unit);
   const nextStartDate = startOfDay(new Date());
   const nextEndDate = addDays(nextStartDate, nextDuration - 1);
 
-  nextRotation.status = 'active';
-  nextRotation.startDate = nextStartDate;
-  nextRotation.endDate = nextEndDate;
-  nextRotation.duration = nextDuration;
-  nextRotation.baseDuration = nextDuration;
-  nextRotation.extensionDays = 0;
-  await nextRotation.save();
+  // Claimed atomically: only the request that flips the queued rotation to
+  // 'active' proceeds, so double-clicks and concurrent accepts cannot process
+  // the same movement twice or bank its overdue days more than once.
+  const claimed = await Rotation.findOneAndUpdate(
+    { _id: nextRotation._id, status: { $in: ['awaiting_confirmation', 'upcoming'] } },
+    {
+      $set: {
+        status: 'active',
+        unit: unit._id,
+        startDate: nextStartDate,
+        endDate: nextEndDate,
+        duration: nextDuration,
+        baseDuration: nextDuration,
+        extensionDays: 0,
+        manualExtensionDays: 0,
+        autoExtensionDays: 0,
+        // Recorded explicitly so the new rotation never inherits the previous
+        // rotation's logged Extend days as "already banked".
+        bankedExtensionDays: 0,
+      },
+    },
+    { new: true }
+  ).exec();
+  if (!claimed) throw new MovementError('This movement has already been processed', 409);
+
+  // Final extension figures for the rotation being left, derived from its dates
+  // now (before endDate is moved to today below), so they are exact even if no
+  // read has refreshed the stored values since the last overdue day ticked over.
+  const baseDuration = await resolveRotationBaseDuration(activeRotation);
+  const finalManualDays = getRotationManualExtensionDays(activeRotation, baseDuration);
+  const finalAutoDays = getRotationAutoExtensionDays(activeRotation, nextStartDate);
+  activeRotation.manualExtensionDays = finalManualDays;
+  activeRotation.autoExtensionDays = finalAutoDays;
+  activeRotation.extensionDays = finalManualDays + finalAutoDays;
+
+  // Extend already banked its manual days; bank only what is not yet banked
+  // (the automatic overdue days, plus any manual days that never went through
+  // Extend, e.g. overdue time folded into the timeline by an overdue Extend).
+  const alreadyBanked = (await getBankedExtensionDays(activeRotation)).days;
+  const unbankedDays = Math.max(0, activeRotation.extensionDays - alreadyBanked);
+  activeRotation.bankedExtensionDays = alreadyBanked + unbankedDays;
 
   activeRotation.status = 'completed';
   // FIX (issue 3): actualEndDate was being set but nothing ever displayed it —
@@ -212,14 +276,12 @@ async function acceptMovement(internId) {
   // this fix, only the per-rotation extensionDays existed, which got zeroed
   // out on every new rotation — so any overdue history from a previous unit
   // was completely lost the moment the intern moved on. intern.totalExtensionDays
-  // is now a permanent bank: whatever this rotation's live overdue count was
-  // right before being accepted gets added to it here, forever. The new
-  // rotation's own live counters start fresh at 0, but the banked total is
-  // never touched by anything except this line.
-  const finalOverdueDaysForThisRotation = Number(activeRotation.extensionDays || 0);
-  intern.totalExtensionDays = Number(intern.totalExtensionDays || 0) + finalOverdueDaysForThisRotation;
+  // is now a permanent bank. Extend banks manual days when approved; here the
+  // rest of this rotation's extension (unbankedDays above) is added exactly once.
+  // The new rotation's own live counters start fresh at 0.
+  intern.totalExtensionDays = Number(intern.totalExtensionDays || 0) + unbankedDays;
 
-  intern.currentUnit = nextRotation.unit?._id || nextRotation.unit;
+  intern.currentUnit = unit._id;
   // FIX (status model): 'extended' removed — only active, pending, completed
   // exist now. Extension days remain tracked as a number on the record; they
   // just no longer produce their own status word.
@@ -235,61 +297,40 @@ async function acceptMovement(internId) {
     internId: intern._id.toString(),
     internName: intern.name,
     fromUnit: activeRotation.unit?.name || String(activeRotation.unit),
-    toUnit: nextRotation.unit?.name || String(nextRotation.unit),
+    toUnit: unit.name || String(unit._id),
     activeRotationId: activeRotation._id.toString(),
-    nextRotationId: nextRotation._id.toString(),
+    nextRotationId: claimed._id.toString(),
+    updatedRotation: claimed,
   };
 }
 
+// Accept: move the intern into the queued (staged) next unit.
+async function acceptMovement(internId) {
+  const { intern, activeRotation, nextRotation } = await loadDueMovement(internId);
+  return activateNextRotation({ intern, activeRotation, nextRotation, unit: nextRotation.unit });
+}
+
+// Reassign: move the intern into a different eligible unit instead of the
+// staged one. The queued rotation record is reused, so history stays intact.
 async function reassignNextUnit(internId, newUnitId) {
-  const intern = await Intern.findById(internId).exec();
-  if (!intern) throw new Error('Intern not found');
+  const { intern, activeRotation, nextRotation } = await loadDueMovement(internId);
 
-  const nextRotation = await Rotation.findOne({
-    intern: intern._id,
-    status: { $in: ['awaiting_confirmation', 'upcoming'] },
-  })
-    .populate('unit')
-    .sort({ startDate: 1 })
-    .exec();
-  if (!nextRotation) throw new Error('No next rotation available to reassign');
-
-  // FIX: same "pick the newest, not the oldest, active rotation" fix as
-  // acceptMovement above, for consistency with intern.currentUnit.
-  const currentRotation = await Rotation.findOne({ intern: intern._id, status: 'active' })
-    .populate('unit')
-    .sort({ startDate: -1 })
-    .exec();
-  const currentUnitId = currentRotation?.unit?._id?.toString?.() || intern.currentUnit?.toString?.() || null;
+  const currentUnitId = activeRotation.unit?._id?.toString?.() || intern.currentUnit?.toString?.() || null;
   const eligibleUnits = await getEligibleUnits(intern._id, currentUnitId);
   const selectedUnit = eligibleUnits.find((unit) => String(unit._id || unit.id) === String(newUnitId));
-
   if (!selectedUnit) {
-    throw new Error('Selected unit is not eligible for reassignment');
+    throw new MovementError('Selected unit is not eligible for reassignment', 400);
   }
+  const unit = await Unit.findById(selectedUnit._id || selectedUnit.id).exec();
+  if (!unit) throw new MovementError('Selected unit is not eligible for reassignment', 400);
 
   const previousUnitName = nextRotation.unit?.name || 'Unknown unit';
-  nextRotation.unit = newUnitId;
-  const updatedRotation = await nextRotation.save();
-
-  intern.currentUnit = currentRotation?.unit?._id || intern.currentUnit || null;
-  // FIX (status model + correctness): reassigning only changes which unit is
-  // queued next — the current rotation is still overdue and unconfirmed, so
-  // the intern should stay 'pending', not flip back to 'active'. (It used to
-  // self-correct back to 'pending' on the next request anyway once
-  // ensureContinuousAssignment re-ran, but setting it explicitly here is
-  // correct immediately instead of relying on that.) 'extended' is removed —
-  // only active, pending, completed exist now.
-  intern.status = 'pending';
-  await intern.save();
+  const result = await activateNextRotation({ intern, activeRotation, nextRotation, unit });
 
   return {
-    internId: intern._id.toString(),
-    internName: intern.name,
+    ...result,
     previousUnit: previousUnitName,
-    newUnit: selectedUnit.name,
-    nextRotationId: nextRotation._id.toString(),
-    updatedRotation,
+    newUnit: unit.name,
   };
 }
 

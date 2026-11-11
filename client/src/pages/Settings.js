@@ -1,14 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Settings as SettingsIcon, Save, LogOut } from 'lucide-react';
+import { Settings as SettingsIcon, Save } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card';
 import { Button } from '../components/ui/button';
 import { Label } from '../components/ui/label';
 import { useToast } from '../hooks/use-toast';
 import { api } from '../services/api';
+import AccountSection from '../components/settings/AccountSection';
+import { useAuth } from '../contexts/AuthContext';
 
 export default function Settings() {
   const { toast } = useToast();
+  const { can } = useAuth();
+  const canEditSettings = can('settings:write');
   const queryClient = useQueryClient();
   const [formData, setFormData] = useState({
     allow_reassignment: true,
@@ -148,7 +152,7 @@ export default function Settings() {
           <div className="flex items-center justify-end gap-3 pt-4 border-t">
             <Button
               onClick={handleSave}
-              disabled={updateMutation.isPending || !hasChanges}
+              disabled={!canEditSettings || updateMutation.isPending || !hasChanges}
               className="hospital-gradient"
             >
               <Save className="h-4 w-4 mr-2" />
@@ -172,7 +176,7 @@ export default function Settings() {
           </p>
           <Button
             onClick={() => refreshUpcomingMutation.mutate()}
-            disabled={refreshUpcomingMutation.isPending}
+            disabled={!can('rotations:write') || refreshUpcomingMutation.isPending}
             className="hospital-gradient"
           >
             {refreshUpcomingMutation.isPending ? 'Refreshing...' : 'Refresh Upcoming Rotations'}
@@ -180,36 +184,7 @@ export default function Settings() {
         </CardContent>
       </Card>
 
-      <Card className="border-0 shadow-sm bg-white/70 backdrop-blur">
-        <CardHeader>
-          <CardTitle className="flex items-center space-x-2">
-            <SettingsIcon className="h-5 w-5" />
-            <span>Account</span>
-          </CardTitle>
-          <CardDescription>Sign in or sign out of the admin session</CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <Button
-              variant="destructive"
-              onClick={() => {
-                localStorage.removeItem('adminKey');
-                localStorage.removeItem('role');
-                toast({
-                  title: 'Signed out',
-                  description: 'Admin session ended',
-                });
-                window.location.reload();
-              }}
-            >
-              <LogOut className="h-4 w-4 mr-2" /> Sign Out
-            </Button>
-          </div>
-          <div className="text-xs text-gray-500 sm:text-right">
-            {localStorage.getItem('role') === 'admin' ? 'Authenticated as admin' : 'Not signed in'}
-          </div>
-        </CardContent>
-      </Card>
+      <AccountSection />
       </div>
     </div>
   );

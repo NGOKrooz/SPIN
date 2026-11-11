@@ -1,6 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import api from '../services/api';
-import { Outlet, Link, useLocation } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
+import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
   Users,
@@ -9,85 +8,123 @@ import {
   Stethoscope,
   X,
   RotateCcw,
+  Building,
+  UserCog,
+  LogOut,
+  ChevronDown,
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { Button } from './ui/button';
+import HospitalLogo from './HospitalLogo';
+import { useAuth, ROLE_LABELS } from '../contexts/AuthContext';
 
 const navigation = [
   { name: 'Dashboard', href: '/', icon: LayoutDashboard },
   { name: 'Interns', href: '/interns', icon: Users },
   { name: 'Units', href: '/units', icon: Building2 },
   { name: 'Rotations', href: '/rotations', icon: RotateCcw },
+  { name: 'Staff', href: '/staff', icon: UserCog, permission: 'members:read' },
+  { name: 'Hospital', href: '/organization', icon: Building },
   { name: 'Settings', href: '/settings', icon: Settings },
 ];
+
+function AccountMenu({ align = 'right' }) {
+  const { user, role, organization, memberships, switchOrganization, logout } = useAuth();
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onClick = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', onClick);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onClick);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  if (!user) return null;
+  const otherWorkspaces = memberships.filter((m) => !organization || m.organizationId !== organization.id);
+
+  return (
+    <div className="relative" ref={ref}>
+      <button
+        type="button"
+        className="flex items-center gap-2 rounded-md px-2 py-1 text-xs text-gray-700 hover:bg-gray-100"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-blue-100 text-[11px] font-semibold text-blue-800">
+          {user.fullName.split(/\s+/).map((p) => p[0]).slice(0, 2).join('').toUpperCase()}
+        </span>
+        <span className="max-w-[160px] truncate font-medium">{user.fullName}</span>
+        <ChevronDown className="h-3 w-3" />
+      </button>
+      {open && (
+        <div
+          role="menu"
+          className={cn(
+            'absolute z-50 mt-1 w-64 rounded-lg border border-gray-200 bg-white p-1 text-sm shadow-lg',
+            align === 'right' ? 'right-0' : 'left-0 bottom-full mb-1'
+          )}
+        >
+          <div className="px-3 py-2">
+            <p className="truncate font-medium text-gray-900">{user.fullName}</p>
+            <p className="truncate text-xs text-gray-500">{user.email}</p>
+            <p className="mt-1 text-xs text-gray-600">{ROLE_LABELS[role] || role} · {organization && organization.shortName}</p>
+          </div>
+          {otherWorkspaces.length > 0 && (
+            <div className="border-t border-gray-100 py-1">
+              <p className="px-3 py-1 text-xs uppercase tracking-wide text-gray-400">Switch workspace</p>
+              {otherWorkspaces.map((m) => (
+                <button
+                  key={m.organizationId}
+                  type="button"
+                  role="menuitem"
+                  className="block w-full truncate rounded px-3 py-1.5 text-left text-gray-700 hover:bg-gray-100"
+                  onClick={async () => {
+                    setOpen(false);
+                    await switchOrganization(m.organizationId);
+                    navigate('/');
+                  }}
+                >
+                  {m.name}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="border-t border-gray-100 py-1">
+            <Link to="/settings" role="menuitem" className="block rounded px-3 py-1.5 text-gray-700 hover:bg-gray-100" onClick={() => setOpen(false)}>
+              Account &amp; password
+            </Link>
+            <button
+              type="button"
+              role="menuitem"
+              className="flex w-full items-center gap-2 rounded px-3 py-1.5 text-left text-red-700 hover:bg-red-50"
+              onClick={async () => {
+                setOpen(false);
+                await logout();
+                navigate('/login', { replace: true });
+              }}
+            >
+              <LogOut className="h-4 w-4" /> Sign out
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function Layout() {
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const role = useMemo(() => localStorage.getItem('role') || '', []);
-
-  useEffect(() => {
-    const adminKey = localStorage.getItem('adminKey');
-    const currentRole = localStorage.getItem('role');
-
-    if (currentRole === 'admin' && adminKey) {
-      api.verifyAdmin(adminKey)
-        .then((data) => {
-          if (!data?.success) {
-            localStorage.removeItem('adminKey');
-            localStorage.removeItem('role');
-          }
-        })
-        .catch((err) => {
-          console.error('Failed to verify admin password:', err?.message || err);
-          localStorage.removeItem('adminKey');
-          localStorage.removeItem('role');
-        });
-    }
-  }, []);
-
-  // Simple gate overlay if no role selected yet
-  if (!role) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4">
-        <div className="w-full max-w-sm rounded-xl bg-white p-6 shadow">
-          <h2 className="mb-1 text-lg font-semibold text-gray-900">Welcome to SPIN</h2>
-          <p className="mb-4 text-sm text-gray-600">Choose how you want to continue:</p>
-          <div className="space-y-3">
-            <button
-              className="w-full rounded-md bg-gray-900 px-4 py-2 text-white hover:bg-gray-800"
-              onClick={() => {
-                const key = window.prompt('Enter admin password');
-                const trimmed = (key || '').trim();
-                if (!trimmed) return;
-                api.verifyAdmin(trimmed)
-                  .then(() => {
-                    localStorage.setItem('role', 'admin');
-                    localStorage.setItem('adminKey', trimmed);
-                    window.location.reload();
-                  })
-                  .catch((err) => {
-                    const msg = err?.message || 'Wrong password';
-                    window.alert(msg);
-                  });
-              }}
-            >
-              Sign in as Admin
-            </button>
-            <button
-              className="w-full rounded-md border border-gray-300 px-4 py-2 text-gray-800 hover:bg-gray-50"
-              onClick={() => {
-                localStorage.setItem('role', 'guest');
-                window.location.reload();
-              }}
-            >
-              View as Guest
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  const { organization, can } = useAuth();
+  const visibleNavigation = navigation.filter((item) => !item.permission || can(item.permission));
 
   return (
     <div className="h-screen-safe-md w-full overflow-visible md:overflow-hidden app-bg flex flex-col">
@@ -102,13 +139,11 @@ export default function Layout() {
             <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5M3.75 17.25h16.5" />
           </svg>
         </button>
-        <div className="flex items-center space-x-2">
-          <div className="hospital-gradient rounded-lg p-1.5">
-            <Stethoscope className="h-5 w-5 text-white" />
-          </div>
-          <span className="text-sm font-semibold text-gray-900">SPIN</span>
+        <div className="flex min-w-0 items-center space-x-2">
+          <HospitalLogo organization={organization} className="h-8 w-8 flex-shrink-0" />
+          <span className="truncate text-sm font-semibold text-gray-900">{organization ? organization.shortName : 'SPIN'}</span>
         </div>
-        <span className="w-9" />
+        <AccountMenu />
       </div>
 
       {/* Sidebar */}
@@ -154,7 +189,7 @@ export default function Layout() {
 
           {/* Navigation */}
           <nav className="flex-1 space-y-1 px-4 py-4">
-            {navigation.map((item) => {
+            {visibleNavigation.map((item) => {
               const isActive = location.pathname === item.href;
               return (
                 <Link
@@ -180,38 +215,30 @@ export default function Layout() {
             })}
           </nav>
 
-          {/* Footer */}
+          {/* Footer: the signed-in hospital's identity */}
           <div className="border-t border-gray-200 p-4">
-            <div className="px-3 py-2 text-center">
-              <p className="text-sm font-semibold text-gray-700">UNTH Ituku Ozalla</p>
-              <p className="text-xs text-gray-500">Physiotherapy Department</p>
+            <div className="flex items-center gap-3 px-3 py-2">
+              <HospitalLogo organization={organization} className="h-9 w-9 flex-shrink-0" />
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-gray-700">{organization && organization.shortName}</p>
+                {organization && organization.department && (
+                  <p className="truncate text-xs text-gray-500">{organization.department}</p>
+                )}
+              </div>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Right column: role bar (fixed) + full-height content area. Each
+      {/* Right column: account bar (fixed) + full-height content area. Each
           routed page owns its own static header/scrollable-content split
           internally (see Dashboard/Interns/Units/Rotations/Settings) - this
           wrapper just needs to give them a height-constrained box to do it
           in, rather than imposing one shared header/scroll region itself. */}
       <div className="flex-1 min-h-0 md:pl-64 flex flex-col overflow-visible md:overflow-hidden">
-        <div className="hidden h-10 flex-shrink-0 items-center justify-end bg-white/80 px-4 backdrop-blur md:flex">
-          <div className="text-xs text-gray-600">
-            Role: <span className="font-medium">{role}</span>
-            <button
-              className="ml-3 rounded border border-gray-300 px-2 py-0.5 text-gray-700 hover:bg-gray-50"
-              onClick={() => {
-                if (role === 'admin') {
-                  localStorage.removeItem('adminKey');
-                }
-                localStorage.removeItem('role');
-                window.location.reload();
-              }}
-            >
-              Switch
-            </button>
-          </div>
+        <div className="hidden h-10 flex-shrink-0 items-center justify-between bg-white/80 px-4 backdrop-blur md:flex">
+          <p className="truncate text-xs text-gray-500">{organization && organization.name}</p>
+          <AccountMenu />
         </div>
 
         <main className="flex-1 min-h-0 overflow-visible md:overflow-hidden py-4 md:py-8">

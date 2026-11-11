@@ -15,14 +15,19 @@ const { setState } = require('./systemStateService');
 const Intern = require('../models/Intern');
 const Rotation = require('../models/Rotation');
 const Setting = require('../models/Setting');
+const { runWithoutTenantScope } = require('../tenancy/tenantContext');
 
 // Create local backup (using MongoDB via Mongoose models)
 async function createLocalBackup() {
   const backupData = {};
 
-  const interns = await Intern.find({}).lean().exec();
-  const rotations = await Rotation.find({}).lean().exec();
-  const settings = await Setting.find({}).lean().exec();
+  // Platform-level backup of every organization's data, written to server-side
+  // storage only; organizationId is preserved on each record for restores.
+  const { interns, rotations, settings } = await runWithoutTenantScope('platform backup', async () => ({
+    interns: await Intern.find({}).lean().exec(),
+    rotations: await Rotation.find({}).lean().exec(),
+    settings: await Setting.find({}).lean().exec(),
+  }));
 
   backupData.interns = interns;
   backupData.rotations = rotations;

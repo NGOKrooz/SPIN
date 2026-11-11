@@ -1,4 +1,9 @@
 #!/usr/bin/env node
+// Refuses non-local databases unless SPIN_ALLOW_REMOTE_DATABASE=true is set in
+// the real environment (not a .env file); see server/config/databaseSafety.js.
+const { snapshotEnvKeys: spinSnapshotEnvKeys, assertDatabaseTargetAllowed: spinAssertDatabaseTarget } = require('../server/config/databaseSafety');
+const SPIN_PREEXISTING_ENV = spinSnapshotEnvKeys();
+const spinGuardedUri = (uri) => { spinAssertDatabaseTarget(uri, { preexistingKeys: SPIN_PREEXISTING_ENV }); return uri; };
 
 /**
  * SPIN 1.0 - Safe, Non-Destructive Database Migration
@@ -450,7 +455,7 @@ async function executeMigration() {
       throw new Error('MONGO_URI environment variable not set. Please check server/.env');
     }
     
-    await mongoose.connect(mongoUri, {
+    await mongoose.connect(spinGuardedUri(mongoUri), {
       retryWrites: true,
       w: 'majority'
     });

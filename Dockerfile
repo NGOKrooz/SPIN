@@ -29,6 +29,11 @@ COPY . .
 # Ensure CI does not fail on warnings during build
 ENV CI=false
 
+# The container serves the built frontend itself, so the browser calls the API
+# on the same origin. Override only for a separately hosted frontend.
+ARG REACT_APP_API_URL=/api
+ENV REACT_APP_API_URL=$REACT_APP_API_URL
+
 # Build the client
 RUN cd client && npm run build
 

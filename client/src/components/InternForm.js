@@ -119,20 +119,11 @@ export default function InternForm({ intern, onClose, onSuccess }) {
     } else {
       console.log('   Mode: CREATE (new intern)');
       setIsCreating(true);
-      fetch('/api/interns', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(submitData),
-      })
-        .then(async (res) => {
-          const data = await res.json();
+      // Shared API client: sends session cookies and the CSRF token, and uses
+      // the configured API base URL.
+      api.createIntern(submitData)
+        .then((data) => {
           console.log('CREATE RESPONSE:', data);
-
-          if (!res.ok) {
-            throw new Error(data?.error || data?.details || 'Failed to create intern');
-          }
 
           setFormData({
             name: '',

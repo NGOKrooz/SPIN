@@ -11,6 +11,23 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      # This service serves the built frontend itself, so the browser calls the
+      # API on the same origin. Required at build time (npm run build checks it).
+      - key: REACT_APP_API_URL
+        value: /api
+      # Explicitly confirms that this host may connect to the remote (Atlas)
+      # database; the server refuses non-local databases without it.
+      - key: SPIN_ALLOW_REMOTE_DATABASE
+        value: "true"
+      # Public https URL of this service, used in password-reset and invitation links.
+      - key: APP_URL
+        sync: false
+      # Email delivery (Resend). Without these, no email is sent: invitations show a
+      # copyable link to the inviting administrator, and password reset is unavailable.
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
       # PORT is automatically set by Render, no need to define it
       - key: MONGO_URI
         sync: false  # Set this manually in Render dashboard (MongoDB Atlas connection string)
