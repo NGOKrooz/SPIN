@@ -10,6 +10,14 @@ node_modules/
 # Backup files
 backups/
 server/backups/
+# Database exports (contain real hospital records)
+/backup/
+
+# Generated frontend build (built by the deployment, never committed)
+/client/build/
+
+# Development email outbox (contains one-time tokens)
+server/.dev-outbox/
 *.backup
 *.bak
 

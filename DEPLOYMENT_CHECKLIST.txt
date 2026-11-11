@@ -82,10 +82,10 @@
 7. ENVIRONMENT VARIABLES - DOCUMENTED
    ✓ server/env.example updated with:
      - MONGO_URI: MongoDB connection string (required)
-     - Example format: mongodb+srv://<user>:<password>@<cluster>/spinDB?retryWrites=true&w=majority
+     - Example format: mongodb+srv://<db_user>:<db_password>@<cluster-host>/<database>?retryWrites=true&w=majority
      - PORT: 5000 (default)
      - NODE_ENV: production
-     - ADMIN_PASSWORD: Optional but recommended
+     - ADMIN_PASSWORD: <choose-a-new-strong-admin-password> but recommended
      - AUTO_ROTATION: Enable/disable auto-rotation
 
 8. DOCKER BUILD - OPTIMIZED
@@ -103,10 +103,10 @@
    - Create free account
    - Create cluster (M0 free tier)
    - Note the connection string format:
-     mongodb+srv://<username>:<password>@<cluster-url>/shrdbnm?retryWrites=true&w=majority
+     mongodb+srv://<db_user>:<db_password>@<cluster-host>/<database>?retryWrites=true&w=majority
 
 2. Set Environment Variables in Deployment Platform
-   MONGO_URI = mongodb+srv://<username>:<password>@<cluster-url>/spin?retryWrites=true&w=majority
+   MONGO_URI = mongodb+srv://<db_user>:<db_password>@<cluster-host>/<database>?retryWrites=true&w=majority
    NODE_ENV = production
    ADMIN_PASSWORD = <set-a-secure-password> (optional)
    PORT = 5000 (auto-set by platform, but you can override)

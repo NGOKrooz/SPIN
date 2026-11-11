@@ -31,7 +31,7 @@ console.log('📝 Creating environment files...');
 // Server .env
 const serverEnvContent = `PORT=5000
 NODE_ENV=development
-ADMIN_PASSWORD=space3key
+ADMIN_PASSWORD=CHANGE_ME_LOCAL_ADMIN_PASSWORD
 DB_PATH=./database/spin.db
 CORS_ORIGIN=http://localhost:3000`;
 

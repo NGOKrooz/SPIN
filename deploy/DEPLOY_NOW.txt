@@ -56,7 +56,7 @@ Required variables (set in Render Dashboard → Environment):
                    ↳ Get from MongoDB Atlas (connection string)
   
   ADMIN_PASSWORD   [your-secure-password]
-                   ↳ Currently: "space3key" (change for production)
+                   ↳ Currently: "<choose-a-new-strong-admin-password>" (change for production)
   
   NODE_ENV         production
   
