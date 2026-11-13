@@ -16,6 +16,7 @@ const {
   registerHospital,
   lastEmailTo,
   tokenFromEmail,
+  settleBackgroundWork,
 } = require('../test-support/authHelpers');
 
 jest.setTimeout(180000);
@@ -211,6 +212,7 @@ describe('authentication and onboarding', () => {
       expect(forgot.status).toBe(200);
       expect(unknown.body).toEqual(forgot.body);
 
+      await settleBackgroundWork(); // the reset email is sent after the response
       const token = tokenFromEmail(lastEmailTo('owner@alpha.example'));
       expect(token).toBeTruthy();
       // Only the hash is stored.
@@ -234,6 +236,7 @@ describe('authentication and onboarding', () => {
     it('rejects expired reset tokens', async () => {
       await registerHospital(app, 'Alpha');
       await request(app).post('/api/auth/forgot-password').send({ email: 'owner@alpha.example' });
+      await settleBackgroundWork();
       const token = tokenFromEmail(lastEmailTo('owner@alpha.example'));
 
       await AuthToken.updateMany({ type: 'password_reset' }, { expiresAt: new Date(Date.now() - 1000) });
@@ -246,8 +249,10 @@ describe('authentication and onboarding', () => {
     it('invalidates an older reset token when a newer one is issued', async () => {
       await registerHospital(app, 'Alpha');
       await request(app).post('/api/auth/forgot-password').send({ email: 'owner@alpha.example' });
+      await settleBackgroundWork();
       const first = tokenFromEmail(lastEmailTo('owner@alpha.example'));
       await request(app).post('/api/auth/forgot-password').send({ email: 'owner@alpha.example' });
+      await settleBackgroundWork();
 
       const res = await request(app).post('/api/auth/reset-password').send({ token: first, password: 'Brand-new-pass-77', passwordConfirm: 'Brand-new-pass-77' });
       expect(res.status).toBe(400);
@@ -256,7 +261,7 @@ describe('authentication and onboarding', () => {
 
   describe('email verification', () => {
     it('verifies the email once with the emailed token', async () => {
-      await registerHospital(app, 'Alpha');
+      await registerHospital(app, 'Alpha', undefined, { verify: false });
       const token = tokenFromEmail(lastEmailTo('owner@alpha.example'));
 
       expect((await request(app).post('/api/auth/verify-email').send({ token })).status).toBe(200);
@@ -309,8 +314,10 @@ describe('authentication and onboarding', () => {
       const { client: owner } = await registerHospital(app, 'Alpha');
       const invite = await owner.post('/api/organizations/current/invitations', { email: 'viewer@alpha.example', role: 'viewer' });
       expect(invite.status).toBe(201);
-      expect(invite.body.inviteLink).toMatch(/accept-invite\?token=/);
       const token = tokenFromEmail(lastEmailTo('viewer@alpha.example'));
+      // The link goes only to the invitee's inbox, never back to the inviter.
+      expect(invite.body.inviteLink).toBeUndefined();
+      expect(JSON.stringify(invite.body)).not.toContain(token);
 
       const lookup = await request(app).post('/api/invitations/lookup').send({ token });
       expect(lookup.status).toBe(200);

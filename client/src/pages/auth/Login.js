@@ -3,9 +3,11 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Button } from '../../components/ui/button';
 import AuthShell, { FormError, FormField, inputClass } from '../../components/auth/AuthShell';
 import { useAuth } from '../../contexts/AuthContext';
+import { usePublicConfig, isInviteOnly } from '../../hooks/usePublicConfig';
 
 export default function Login() {
   const { login } = useAuth();
+  const { data: config } = usePublicConfig();
   const navigate = useNavigate();
   const location = useLocation();
   const [email, setEmail] = useState('');
@@ -37,7 +39,9 @@ export default function Login() {
     <AuthShell
       title="Sign in to SPIN"
       subtitle="Use your individual staff account."
-      footer={(
+      footer={isInviteOnly(config) ? (
+        <span>New staff join through an invitation from their hospital administrator.</span>
+      ) : (
         <span>
           Registering a new hospital?{' '}
           <Link to="/register" className="font-medium text-blue-700 hover:underline">Create a workspace</Link>

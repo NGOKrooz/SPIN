@@ -7,6 +7,8 @@ const UserSchema = new mongoose.Schema({
   email: { type: String, required: true, lowercase: true, trim: true },
   passwordHash: { type: String, required: true, select: false },
   emailVerified: { type: Boolean, default: false },
+  // When the latest verification email went out; claimed atomically to rate-limit resends.
+  verificationEmailSentAt: { type: Date, default: null },
   isActive: { type: Boolean, default: true },
   // Only assignable through server/scripts/grantPlatformAdmin.js, never via the API.
   platformRole: { type: String, enum: ['platform_admin', null], default: null },

@@ -25,20 +25,40 @@ const { validateRegistration, validationResponse } = require('../auth/validation
 const { pickActiveOrganization, buildSessionPayload } = require('../auth/profile');
 const { audit } = require('../auth/audit');
 const mailer = require('../auth/mailer');
+const { runInBackground } = require('../auth/background');
 const { registerOrganization, RegistrationError } = require('../services/organizationService');
+const { registrationMode } = require('../config/authConfig');
 
 const router = express.Router();
 
 const RESET_TOKEN_TTL_MS = 60 * 60 * 1000;
 const VERIFY_TOKEN_TTL_MS = 48 * 60 * 60 * 1000;
+const RESEND_COOLDOWN_MS = 60 * 1000;
 const GENERIC_LOGIN_ERROR = 'Invalid email or password';
+const RESET_REQUESTED_MESSAGE = 'If an account exists for that email, a reset link has been sent.';
 
-async function issueAuthToken(userId, type, ttlMs) {
-  // Only the newest token of each type stays valid.
-  await AuthToken.updateMany({ user: userId, type, usedAt: null }, { usedAt: new Date() }).exec();
+const { deliveryAccepted, deliveryStatus } = mailer;
+
+// Creates a single-use token and emails it with send(token). Only after the
+// email went out are the user's older tokens of that type invalidated, so a
+// failed send never leaves them without a working link; the unsent token is
+// discarded instead. Older means created earlier (ObjectId order), so two
+// concurrent requests cannot cancel each other's links.
+async function sendNewAuthToken(userId, type, ttlMs, send) {
   const token = generateToken(32);
-  await AuthToken.create({ type, tokenHash: hashToken(token), user: userId, expiresAt: new Date(Date.now() + ttlMs) });
-  return token;
+  const record = await AuthToken.create({ type, tokenHash: hashToken(token), user: userId, expiresAt: new Date(Date.now() + ttlMs) });
+  const delivery = await send(token);
+  if (deliveryAccepted(delivery)) {
+    await AuthToken.updateMany({ user: userId, type, usedAt: null, _id: { $lt: record._id } }, { usedAt: new Date() }).exec();
+  } else {
+    await AuthToken.deleteOne({ _id: record._id }).exec();
+  }
+  return delivery;
+}
+
+// After a password reset or change, no previously emailed reset link may still work.
+async function invalidateResetTokens(userId) {
+  await AuthToken.updateMany({ user: userId, type: 'password_reset', usedAt: null }, { usedAt: new Date() }).exec();
 }
 
 // Atomically marks a token used, so it can only ever be redeemed once.
@@ -60,6 +80,12 @@ async function startSession(req, res, user, organizationId) {
 
 // POST /api/auth/register - create a hospital workspace and its owner account
 router.post('/register', sensitiveLimiter, async (req, res, next) => {
+  if (registrationMode() !== 'open') {
+    return res.status(403).json({
+      error: 'New accounts can only be created through an invitation from a hospital administrator.',
+      code: 'REGISTRATION_INVITE_ONLY',
+    });
+  }
   const { values, errors } = validateRegistration(req.body);
   if (Object.keys(errors).length) return validationResponse(res, errors);
 
@@ -75,11 +101,15 @@ router.post('/register', sensitiveLimiter, async (req, res, next) => {
       metadata: { slug: organization.slug },
     });
 
-    const verifyToken = await issueAuthToken(user._id, 'email_verification', VERIFY_TOKEN_TTL_MS);
-    const delivery = await mailer.sendEmailVerification({ to: user.email, token: verifyToken });
+    const delivery = await sendNewAuthToken(user._id, 'email_verification', VERIFY_TOKEN_TTL_MS,
+      (token) => mailer.sendEmailVerification({ to: user.email, token }));
+    // Starts the resend cooldown; a failed send leaves it open for an immediate retry.
+    if (deliveryAccepted(delivery)) {
+      await User.updateOne({ _id: user._id }, { verificationEmailSentAt: new Date() }).exec();
+    }
 
     const payload = await buildSessionPayload(user, session);
-    return res.status(201).json({ ...payload, emailDelivery: delivery.delivered ? 'sent' : 'not_sent' });
+    return res.status(201).json({ ...payload, emailDelivery: deliveryStatus(delivery) });
   } catch (err) {
     if (err instanceof RegistrationError) {
       return res.status(err.status).json({ error: err.message, fieldErrors: err.field ? { [err.field]: err.message } : undefined });
@@ -158,22 +188,23 @@ router.post('/switch-organization', requireAuth, requireCsrf, async (req, res, n
   }
 });
 
-// POST /api/auth/forgot-password - always answers the same way
-router.post('/forgot-password', sensitiveLimiter, async (req, res, next) => {
-  try {
-    const email = normalizeEmail(req.body && req.body.email);
-    if (isValidEmail(email)) {
-      const user = await User.findOne({ email, isActive: true }).exec();
-      if (user) {
-        const token = await issueAuthToken(user._id, 'password_reset', RESET_TOKEN_TTL_MS);
-        await mailer.sendPasswordReset({ to: user.email, token });
-        await audit(req, 'auth.password_reset_requested', { actor: user._id });
-      }
-    }
-    return res.json({ success: true, message: 'If an account exists for that email, a reset link has been sent.' });
-  } catch (err) {
-    return next(err);
-  }
+// POST /api/auth/forgot-password - always answers the same way, at the same speed.
+// The account lookup, token and email all happen after the response is sent, so
+// neither the body, the status nor the timing shows whether the account exists.
+router.post('/forgot-password', sensitiveLimiter, (req, res) => {
+  const email = normalizeEmail(req.body && req.body.email);
+  const audited = { ip: req.ip };
+  res.json({ success: true, message: RESET_REQUESTED_MESSAGE });
+
+  if (!isValidEmail(email)) return;
+  runInBackground('password reset request', async () => {
+    const user = await User.findOne({ email, isActive: true }).exec();
+    if (!user) return;
+    // A delivery failure is logged by the mailer and recorded in the audit log.
+    const delivery = await sendNewAuthToken(user._id, 'password_reset', RESET_TOKEN_TTL_MS,
+      (token) => mailer.sendPasswordReset({ to: user.email, token }));
+    await audit(audited, 'auth.password_reset_requested', { actor: user._id, metadata: { emailDelivery: deliveryStatus(delivery) } });
+  });
 });
 
 // POST /api/auth/reset-password
@@ -195,6 +226,7 @@ router.post('/reset-password', sensitiveLimiter, async (req, res, next) => {
     user.passwordHash = await hashPassword(password);
     user.passwordChangedAt = new Date();
     await user.save();
+    await invalidateResetTokens(user._id);
     await revokeAllUserSessions(user._id);
     await audit(req, 'auth.password_reset_completed', { actor: user._id });
 
@@ -222,6 +254,7 @@ router.post('/change-password', requireAuth, requireCsrf, sensitiveLimiter, asyn
     user.passwordHash = await hashPassword(password);
     user.passwordChangedAt = new Date();
     await user.save();
+    await invalidateResetTokens(user._id);
     await revokeAllUserSessions(user._id, { exceptSessionId: req.session._id });
     await audit(req, 'auth.password_changed');
     return res.json({ success: true });
@@ -233,11 +266,25 @@ router.post('/change-password', requireAuth, requireCsrf, sensitiveLimiter, asyn
 // POST /api/auth/verify-email
 router.post('/verify-email', sensitiveLimiter, async (req, res, next) => {
   try {
-    const record = await consumeAuthToken(req.body && req.body.token, 'email_verification');
-    if (!record) return res.status(400).json({ error: 'This verification link is invalid or has expired.' });
-    await User.updateOne({ _id: record.user }, { emailVerified: true, updatedAt: new Date() }).exec();
-    await audit(req, 'auth.email_verified', { actor: record.user });
-    return res.json({ success: true });
+    const token = req.body && req.body.token;
+    const record = await consumeAuthToken(token, 'email_verification');
+    if (record) {
+      await User.updateOne({ _id: record.user }, { emailVerified: true, updatedAt: new Date() }).exec();
+      await audit(req, 'auth.email_verified', { actor: record.user });
+      return res.json({ success: true });
+    }
+
+    // Not redeemable: say why, without changing anything.
+    const known = typeof token === 'string' && token
+      ? await AuthToken.findOne({ tokenHash: hashToken(token), type: 'email_verification' }).exec()
+      : null;
+    if (!known) {
+      return res.status(400).json({ error: 'This verification link is not valid. Make sure you used the complete link from the email.', code: 'TOKEN_INVALID' });
+    }
+    if (known.usedAt) {
+      return res.status(400).json({ error: 'This verification link has already been used or was replaced by a newer one.', code: 'TOKEN_USED' });
+    }
+    return res.status(400).json({ error: 'This verification link has expired. Request a new one.', code: 'TOKEN_EXPIRED' });
   } catch (err) {
     return next(err);
   }
@@ -247,9 +294,46 @@ router.post('/verify-email', sensitiveLimiter, async (req, res, next) => {
 router.post('/resend-verification', requireAuth, requireCsrf, sensitiveLimiter, async (req, res, next) => {
   try {
     if (req.user.emailVerified) return res.json({ success: true, emailDelivery: 'not_needed' });
-    const token = await issueAuthToken(req.user._id, 'email_verification', VERIFY_TOKEN_TTL_MS);
-    const delivery = await mailer.sendEmailVerification({ to: req.user.email, token });
-    return res.json({ success: true, emailDelivery: delivery.delivered ? 'sent' : 'not_sent' });
+
+    // Claim the cooldown window in one atomic update: of several simultaneous
+    // requests, only one can match, so only one email goes out.
+    const now = new Date();
+    const previous = await User.findOneAndUpdate(
+      {
+        _id: req.user._id,
+        emailVerified: false,
+        $or: [{ verificationEmailSentAt: null }, { verificationEmailSentAt: { $lte: new Date(now.getTime() - RESEND_COOLDOWN_MS) } }],
+      },
+      { $set: { verificationEmailSentAt: now } },
+      { new: false }
+    ).exec();
+
+    if (!previous) {
+      const current = await User.findById(req.user._id).select('emailVerified verificationEmailSentAt').exec();
+      if (current && current.emailVerified) return res.json({ success: true, emailDelivery: 'not_needed' });
+      const sentAt = current && current.verificationEmailSentAt ? current.verificationEmailSentAt.getTime() : now.getTime();
+      const retryAfterSeconds = Math.max(1, Math.ceil((sentAt + RESEND_COOLDOWN_MS - Date.now()) / 1000));
+      res.set('Retry-After', String(retryAfterSeconds));
+      return res.status(429).json({
+        error: `Please wait ${retryAfterSeconds} seconds before requesting another email.`,
+        code: 'RESEND_TOO_SOON',
+        retryAfterSeconds,
+      });
+    }
+
+    const delivery = await sendNewAuthToken(req.user._id, 'email_verification', VERIFY_TOKEN_TTL_MS,
+      (token) => mailer.sendEmailVerification({ to: req.user.email, token }));
+    if (!deliveryAccepted(delivery)) {
+      // Give the window back (only if still ours) so the user can retry at once;
+      // the previous link was left valid by sendNewAuthToken.
+      await User.updateOne(
+        { _id: req.user._id, verificationEmailSentAt: now },
+        { $set: { verificationEmailSentAt: previous.verificationEmailSentAt || null } }
+      ).exec();
+      return res.status(503).json({ error: 'We could not send the email right now. Please try again in a few minutes.', code: 'EMAIL_DELIVERY_FAILED' });
+    }
+    await audit(req, 'auth.verification_resent');
+    return res.json({ success: true, emailDelivery: deliveryStatus(delivery) });
   } catch (err) {
     return next(err);
   }

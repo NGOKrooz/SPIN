@@ -5,6 +5,7 @@ const { MongoMemoryServer, MongoMemoryReplSet } = require('mongodb-memory-server
 const { createApp } = require('../app');
 const { loginLimiter, sensitiveLimiter } = require('../auth/rateLimit');
 const mailer = require('../auth/mailer');
+const { settleBackgroundWork } = require('../auth/background');
 
 const PASSWORD = 'Correct-horse-42';
 
@@ -23,6 +24,8 @@ async function stopDatabase(server) {
 }
 
 async function resetDatabase() {
+  // Let work started after a response (e.g. password-reset emails) finish first.
+  await settleBackgroundWork();
   const collections = await mongoose.connection.db.collections();
   await Promise.all(collections.map((c) => c.deleteMany({})));
   loginLimiter.reset();
@@ -93,16 +96,6 @@ class Client {
   }
 }
 
-async function registerHospital(app, label, overrides) {
-  const client = new Client(app);
-  const payload = hospitalPayload(label, overrides);
-  const res = await client.register(payload);
-  if (res.status !== 201) {
-    throw new Error(`Registration of ${label} failed: ${res.status} ${JSON.stringify(res.body)}`);
-  }
-  return { client, payload, session: res.body };
-}
-
 function lastEmailTo(address) {
   const messages = mailer.getTestOutbox().filter((m) => m.to === address);
   return messages[messages.length - 1] || null;
@@ -111,6 +104,25 @@ function lastEmailTo(address) {
 function tokenFromEmail(message) {
   const match = message && message.text.match(/token=([A-Za-z0-9_\-%]+)/);
   return match ? decodeURIComponent(match[1]) : null;
+}
+
+// Registers a hospital and, like a real owner, confirms the emailed
+// verification link so the workspace is usable ({ verify: false } skips that).
+async function registerHospital(app, label, overrides, { verify = true } = {}) {
+  const client = new Client(app);
+  const payload = hospitalPayload(label, overrides);
+  const res = await client.register(payload);
+  if (res.status !== 201) {
+    throw new Error(`Registration of ${label} failed: ${res.status} ${JSON.stringify(res.body)}`);
+  }
+  if (verify) {
+    const token = tokenFromEmail(lastEmailTo(payload.adminEmail.toLowerCase()));
+    const verified = await request(app).post('/api/auth/verify-email').send({ token });
+    if (verified.status !== 200) {
+      throw new Error(`Verification of ${label} failed: ${verified.status} ${JSON.stringify(verified.body)}`);
+    }
+  }
+  return { client, payload, session: res.body };
 }
 
 module.exports = {
@@ -124,4 +136,5 @@ module.exports = {
   registerHospital,
   lastEmailTo,
   tokenFromEmail,
+  settleBackgroundWork,
 };

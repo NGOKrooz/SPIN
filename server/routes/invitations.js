@@ -70,7 +70,10 @@ router.post('/accept', sensitiveLimiter, requireCsrf, async (req, res, next) => 
       if (req.body.password !== req.body.passwordConfirm) {
         return res.status(400).json({ error: 'Passwords do not match', fieldErrors: { passwordConfirm: 'Passwords do not match' } });
       }
-      // Holding a valid invitation token proves control of the inbox.
+      // Invitation links are only ever emailed to the invitee (the API never
+      // returns them to the inviter), so holding one proves control of this
+      // inbox. An existing account is NOT verified by accepting: it keeps its
+      // own verification state and must confirm its email the normal way.
       user = await User.create({
         fullName,
         email: invitation.email,

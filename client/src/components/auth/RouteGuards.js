@@ -1,8 +1,11 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import AuthShell from './AuthShell';
+import VerifyEmailPending from './VerifyEmailPending';
 import { Button } from '../ui/button';
 import { useAuth } from '../../contexts/AuthContext';
+import { organizationAPI } from '../../services/api';
+import { takePendingLogo } from '../../lib/pendingLogo';
 
 function FullPageSpinner() {
   return (
@@ -12,15 +15,33 @@ function FullPageSpinner() {
   );
 }
 
-// Requires a signed-in user with an active hospital workspace.
+// Uploads a logo chosen at registration once the owner's workspace is open.
+function usePendingLogoUpload() {
+  const { user, organization, can, refresh } = useAuth();
+  const ready = Boolean(user && user.emailVerified && organization && can('organization:manage'));
+  const email = user ? user.email : null;
+
+  useEffect(() => {
+    if (!ready) return;
+    const file = takePendingLogo(email);
+    if (!file) return;
+    organizationAPI.uploadLogo(file).then(() => refresh()).catch(() => {});
+  }, [ready, email, refresh]);
+}
+
+// Requires a signed-in user with a verified email and an active hospital workspace.
 export function RequireAuth() {
   const { status, organization, user, memberships, switchOrganization, logout } = useAuth();
   const location = useLocation();
+  usePendingLogoUpload();
 
   if (status === 'loading') return <FullPageSpinner />;
   if (status !== 'authenticated') {
     return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />;
   }
+
+  // The API refuses workspace data until the email is verified; say why here.
+  if (!user.emailVerified) return <VerifyEmailPending />;
 
   if (!organization) {
     return (

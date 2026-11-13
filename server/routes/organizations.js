@@ -232,12 +232,8 @@ router.post('/current/invitations', requirePermission('members:manage'), async (
       return res.status(409).json({ error: 'This person is already a member of your workspace' });
     }
 
-    // One live invitation per email per organization.
-    await Invitation.updateMany(
-      { organization: req.organizationId, email, acceptedAt: null, revokedAt: null },
-      { revokedAt: new Date() }
-    ).exec();
-
+    // The link goes only to the invitee's inbox - never back to the inviter - so
+    // whoever redeems it has shown control of that inbox (see invitations.js).
     const token = generateToken(32);
     const invitation = await Invitation.create({
       organization: req.organizationId, // always the inviter's own organization
@@ -255,14 +251,22 @@ router.post('/current/invitations', requirePermission('members:manage'), async (
       inviterName: req.user.fullName,
       role,
     });
+    if (!mailer.deliveryAccepted(delivery)) {
+      // Nobody can use a link that was never delivered; keep any earlier invitation.
+      await Invitation.deleteOne({ _id: invitation._id }).exec();
+      return res.status(503).json({ error: 'The invitation email could not be sent. Please try again later.', code: 'EMAIL_DELIVERY_FAILED' });
+    }
+
+    // One live invitation per email per organization: retire the earlier ones.
+    await Invitation.updateMany(
+      { organization: req.organizationId, email, acceptedAt: null, revokedAt: null, _id: { $lt: invitation._id } },
+      { revokedAt: new Date() }
+    ).exec();
     await audit(req, 'organization.invitation_created', { target: invitation._id, metadata: { email, role } });
 
     return res.status(201).json({
       invitation: { id: String(invitation._id), email, role, expiresAt: invitation.expiresAt },
-      emailDelivery: delivery.delivered ? 'sent' : 'not_sent',
-      // Shown once to the inviting administrator so they can share it directly
-      // when no email provider is configured.
-      inviteLink: mailer.invitationLink(token),
+      emailDelivery: mailer.deliveryStatus(delivery),
     });
   } catch (err) {
     return next(err);

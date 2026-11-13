@@ -39,8 +39,18 @@ if (missingEnvVars.length > 0) {
   process.exit(1);
 }
 
-if (process.env.NODE_ENV === 'production' && !process.env.APP_URL) {
-  console.warn('⚠️  APP_URL is not set; password reset and invitation links will point at localhost.');
+const { checkAuthConfiguration, registrationMode } = require('./config/authConfig');
+const configErrors = checkAuthConfiguration();
+if (configErrors.length > 0) {
+  console.error('');
+  console.error('❌ STARTUP ERROR: Invalid configuration');
+  configErrors.forEach((message) => console.error(`  - ${message}`));
+  console.error('');
+  process.exit(1);
+}
+
+if (!process.env.APP_URL) {
+  console.warn('⚠️  APP_URL is not set; email links will point at http://localhost:3000.');
 }
 
 // Log startup configuration (without credentials)
@@ -52,6 +62,7 @@ console.log(`🔌 Port: ${process.env.PORT || 5000}`);
 console.log(`🗄️  Database: ${checkDatabaseTarget(process.env.MONGO_URI, { preexistingKeys: preexistingEnvKeys }).target}`);
 console.log(`🔒 Auth: individual accounts, cookie sessions (SameSite=${process.env.COOKIE_SAMESITE || 'lax'})`);
 console.log(`✉️  Email: ${require('./auth/mailer').isConfigured() ? 'Configured ✓' : 'Not configured ⚠️'}`);
+console.log(`📝 Registration: ${registrationMode() === 'open' ? 'open' : 'invite only'}; email verification required`);
 console.log(`🔄 Auto-Rotation: ${process.env.AUTO_ROTATION !== 'false' ? 'Enabled' : 'Disabled'}`);
 console.log(`🌐 CORS allowed origins: ${getAllowedOrigins().join(', ')}`);
 console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');

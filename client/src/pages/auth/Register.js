@@ -3,7 +3,8 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Button } from '../../components/ui/button';
 import AuthShell, { FormError, FormField, inputClass, isEmail, passwordProblem } from '../../components/auth/AuthShell';
 import { useAuth } from '../../contexts/AuthContext';
-import { organizationAPI } from '../../services/api';
+import { usePublicConfig, isInviteOnly } from '../../hooks/usePublicConfig';
+import { savePendingLogo } from '../../lib/pendingLogo';
 
 const INITIAL = {
   name: '',
@@ -47,6 +48,7 @@ function validate(values, logo) {
 
 export default function Register() {
   const { register } = useAuth();
+  const { data: config } = usePublicConfig();
   const navigate = useNavigate();
   const [values, setValues] = useState(INITIAL);
   const [logo, setLogo] = useState(null);
@@ -73,10 +75,11 @@ export default function Register() {
     setSubmitting(true);
     try {
       await register(values);
+      // The workspace opens after email verification; the logo is uploaded then.
       let logoFailed = false;
       if (logo) {
         try {
-          await organizationAPI.uploadLogo(logo);
+          await savePendingLogo(logo, values.adminEmail);
         } catch (err) {
           logoFailed = true;
         }
@@ -104,6 +107,21 @@ export default function Register() {
       />
     </FormField>
   );
+
+  // The server refuses self-registration in this mode; explain instead of showing the form.
+  if (isInviteOnly(config)) {
+    return (
+      <AuthShell
+        title="Registration is by invitation"
+        footer={<Link to="/login" className="font-medium text-blue-700 hover:underline">Sign in</Link>}
+      >
+        <p className="text-sm text-gray-700">
+          New SPIN accounts are created through an invitation from a hospital administrator.
+          If your hospital already uses SPIN, ask its administrator to invite you.
+        </p>
+      </AuthShell>
+    );
+  }
 
   return (
     <AuthShell

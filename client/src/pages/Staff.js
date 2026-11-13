@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Copy, MailPlus, UserCog, Users, X } from 'lucide-react';
+import { MailPlus, UserCog, Users } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card';
 import { Button } from '../components/ui/button';
 import { FormError, FormField, inputClass, isEmail } from '../components/auth/AuthShell';
@@ -30,7 +30,6 @@ export default function Staff() {
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState('viewer');
   const [inviteError, setInviteError] = useState('');
-  const [lastInvite, setLastInvite] = useState(null);
 
   const { data, isLoading, error } = useQuery({
     queryKey: ['members'],
@@ -42,13 +41,15 @@ export default function Staff() {
   const inviteMutation = useMutation({
     mutationFn: organizationAPI.invite,
     onSuccess: (res) => {
-      setLastInvite(res);
       setInviteEmail('');
       setInviteError('');
       invalidate();
+      // The link is only ever emailed to the invitee; it is never shown here.
       toast({
-        title: 'Invitation created',
-        description: res.emailDelivery === 'sent' ? `An email was sent to ${res.invitation.email}.` : 'Email is not configured. Share the link below with the person directly.',
+        title: 'Invitation sent',
+        description: res.emailDelivery === 'dev_outbox'
+          ? `Development server: the email to ${res.invitation.email} was written to the server's dev outbox.`
+          : `An invitation email was sent to ${res.invitation.email}.`,
       });
     },
     onError: (err) => setInviteError(err.message || 'Could not create the invitation'),
@@ -85,15 +86,6 @@ export default function Staff() {
     inviteMutation.mutate({ email: inviteEmail.trim(), role: inviteRole });
   };
 
-  const copyLink = async () => {
-    try {
-      await navigator.clipboard.writeText(lastInvite.inviteLink);
-      toast({ title: 'Link copied' });
-    } catch (err) {
-      toast({ title: 'Copy failed', description: 'Select the link and copy it manually.' });
-    }
-  };
-
   return (
     <div className="mx-auto flex h-full w-full max-w-5xl flex-col px-4 sm:px-6">
       <div className="flex-shrink-0 pb-6">
@@ -123,18 +115,6 @@ export default function Staff() {
             </form>
             <p className="text-xs text-gray-500">{ROLE_HELP[inviteRole]}</p>
             <FormError message={inviteError} />
-            {lastInvite && lastInvite.inviteLink && (
-              <div className="space-y-2 rounded-md border border-blue-200 bg-blue-50 p-3 text-sm">
-                <p className="text-blue-900">
-                  Invitation link for <strong>{lastInvite.invitation.email}</strong>. Share it only with that person; it is shown once.
-                </p>
-                <div className="flex gap-2">
-                  <input readOnly className={`${inputClass(false)} font-mono text-xs`} value={lastInvite.inviteLink} onFocus={(e) => e.target.select()} />
-                  <Button type="button" variant="outline" onClick={copyLink}><Copy className="h-4 w-4" /></Button>
-                  <Button type="button" variant="ghost" onClick={() => setLastInvite(null)} aria-label="Dismiss"><X className="h-4 w-4" /></Button>
-                </div>
-              </div>
-            )}
           </CardContent>
         </Card>
 

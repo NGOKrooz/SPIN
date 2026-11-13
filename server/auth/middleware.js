@@ -70,8 +70,15 @@ function requireCsrf(req, res, next) {
 
 // Resolves the session's active organization to a live membership. The
 // organization always comes from the server-side session, never the client.
+// Every hospital workspace route goes through here, so this is also where an
+// unverified email address is turned away (sign-in, /me, verification and
+// resending stay available).
 async function requireOrganization(req, res, next) {
   try {
+    if (!req.user.emailVerified) {
+      return res.status(403).json({ error: 'Verify your email address to open this workspace', code: 'EMAIL_NOT_VERIFIED' });
+    }
+
     const orgId = req.session && req.session.activeOrganization;
     if (!orgId) {
       return res.status(403).json({ error: 'No active organization for this account' });

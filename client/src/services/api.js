@@ -176,6 +176,11 @@ export const authAPI = {
   switchOrganization: (organizationId) => http.post('/auth/switch-organization', { organizationId }),
 };
 
+// Public server configuration (registration mode, verification policy).
+export const configAPI = {
+  getPublic: () => http.get('/config'),
+};
+
 // Hospital workspace, staff and invitations
 export const organizationAPI = {
   getCurrent: () => http.get('/organizations/current'),

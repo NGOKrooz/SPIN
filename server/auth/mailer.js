@@ -25,6 +25,8 @@ async function sendViaResend({ to, subject, text, html }) {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({ from: process.env.EMAIL_FROM, to: [to], subject, text, html }),
+    // A hung provider must not hold up registration or password reset.
+    signal: AbortSignal.timeout(Number(process.env.EMAIL_TIMEOUT_MS) || 10000),
   });
   if (!response.ok) {
     throw new Error(`Email provider responded with status ${response.status}`);
@@ -61,6 +63,14 @@ async function sendMail(message) {
   return { delivered: false, channel: 'none' };
 }
 
+// Without a provider in development, messages land in server/.dev-outbox/; the
+// caller may treat that as delivered.
+const deliveryAccepted = (delivery) => delivery.delivered || delivery.channel === 'dev-outbox';
+const deliveryStatus = (delivery) => {
+  if (delivery.delivered) return 'sent';
+  return delivery.channel === 'dev-outbox' ? 'dev_outbox' : 'not_sent';
+};
+
 function sendPasswordReset({ to, token }) {
   const link = `${appUrl()}/reset-password?token=${encodeURIComponent(token)}`;
   return sendMail({
@@ -93,6 +103,8 @@ function sendInvitation({ to, token, organizationName, inviterName, role }) {
 
 module.exports = {
   isConfigured,
+  deliveryAccepted,
+  deliveryStatus,
   sendMail,
   sendPasswordReset,
   sendEmailVerification,
