@@ -1,5 +1,11 @@
-const defaultOrigins = [
+const productionOrigins = [
   'https://spin-j3qw.onrender.com', // <-- current production frontend
+];
+
+// Local development servers. Never allowed in production: with credentialed
+// CORS they would let any page served from a staff member's own machine read
+// hospital data through their session.
+const developmentOrigins = [
   'http://localhost:3000',
   'http://localhost:3002',
   'http://localhost:5000',
@@ -7,6 +13,10 @@ const defaultOrigins = [
   'http://127.0.0.1:3002',
   'http://127.0.0.1:5000',
 ];
+
+const defaultOrigins = () => (process.env.NODE_ENV === 'production'
+  ? productionOrigins
+  : [...productionOrigins, ...developmentOrigins]);
 
 // Request headers the frontend sends. X-CSRF-Token carries the session's CSRF
 // token on state-changing requests; without it here, cross-origin preflights fail.
@@ -37,7 +47,7 @@ const getAllowedOrigins = () => {
     process.env.FRONTEND_URL,
     process.env.CLIENT_URL,
   ].flatMap((value) => parseAllowedOrigins(value || ''));
-  return Array.from(new Set([...configuredOrigins, ...defaultOrigins.map(normalizeOrigin)]));
+  return Array.from(new Set([...configuredOrigins, ...defaultOrigins().map(normalizeOrigin)]));
 };
 
 const buildCorsOptions = (allowedOrigins = getAllowedOrigins()) => {

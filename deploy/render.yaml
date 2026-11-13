@@ -29,12 +29,11 @@ services:
       - key: EMAIL_FROM
         sync: false
       # PORT is automatically set by Render, no need to define it
+      # MongoDB Atlas connection string for the SaaS database: a NEW, empty database
+      # with its own database user (access to that database only). Never the old
+      # single-hospital database. Set it manually in the Render dashboard.
       - key: MONGO_URI
-        sync: false  # Set this manually in Render dashboard (MongoDB Atlas connection string)
-      - key: JWT_SECRET
-        generateValue: true
-      - key: ADMIN_PASSWORD
-        sync: false  # Set this manually in Render dashboard
+        sync: false
       - key: AUTO_ROTATION
         value: true
       - key: CORS_ORIGIN
@@ -42,19 +41,10 @@ services:
           type: web
           name: spin-app
           property: host
-      - key: MONGO_URI
-        sync: false  # Set this in Render dashboard - MongoDB Atlas connection string
-      # Uncomment and configure these if using cloud backups
-      # - key: CLOUD_BACKUP_ENABLED
-      #   value: false
-      # - key: AUTO_RESTORE_ENABLED
-      #   value: true
-      # - key: BACKUP_SCHEDULE
-      #   value: daily
-
-databases:
-  # Uncomment to add PostgreSQL database (recommended for production)
-  # - name: spin-database
-  #   plan: starter  # Options: starter, standard, pro
-  #   databaseName: spin_db
-  #   user: spin_user
+      # Number of proxies in front of the app, used for client IPs in rate limiting.
+      # Defaults to 1. Leave unset until the "[proxy-diag]" log lines on this service
+      # have confirmed the real count.
+      # - key: TRUST_PROXY_HOPS
+      #   value: "1"
+      # Backups come from MongoDB Atlas. The legacy cross-hospital export stays off
+      # unless PLATFORM_BACKUP_ENABLED is set to "true" (not recommended).

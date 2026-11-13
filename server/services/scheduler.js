@@ -17,8 +17,16 @@ const Rotation = require('../models/Rotation');
 const Setting = require('../models/Setting');
 const { runWithoutTenantScope } = require('../tenancy/tenantContext');
 
+// Legacy platform backup: exports EVERY organization's data to server-side or
+// cloud storage. Disabled unless explicitly enabled; production backups come from
+// the database provider (MongoDB Atlas) instead.
+const platformBackupEnabled = () => process.env.PLATFORM_BACKUP_ENABLED === 'true';
+
 // Create local backup (using MongoDB via Mongoose models)
 async function createLocalBackup() {
+  if (!platformBackupEnabled()) {
+    throw new Error('Platform backup is disabled (set PLATFORM_BACKUP_ENABLED=true to enable)');
+  }
   const backupData = {};
 
   // Platform-level backup of every organization's data, written to server-side
@@ -130,6 +138,10 @@ async function performScheduledBackup() {
 
 // Initialize scheduler
 function initializeScheduler() {
+  if (!platformBackupEnabled()) {
+    console.log('[Scheduler] Platform backup disabled (PLATFORM_BACKUP_ENABLED is not "true").');
+    return null;
+  }
   if (!cron) {
     console.warn('[Scheduler] node-cron not installed. Scheduled backups disabled.');
     return null;

@@ -7,6 +7,23 @@ const { getAllowedOrigins, buildCorsOptions } = require('./config/cors');
 const { loadSession, tenantRoute } = require('./auth/middleware');
 const { TenantContextError } = require('./tenancy/tenantContext');
 
+// Everything the client needs is served from this origin, and the client build
+// has no inline scripts (react-scripts 5 does not split out a runtime chunk to
+// inline). Inline styles stay allowed: UI components inject <style> elements.
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  "connect-src 'self'",
+  "manifest-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+
 // Write permissions for legacy routers whose sub-paths need different rights.
 function internWritePermission(req) {
   return /^\/[^/]+\/(reassign|extend|remove-extension|manual-assign)\/?$/.test(req.path)
@@ -37,6 +54,7 @@ function createApp({ serveClient = true } = {}) {
     res.set('X-Content-Type-Options', 'nosniff');
     res.set('X-Frame-Options', 'DENY');
     res.set('Referrer-Policy', 'no-referrer');
+    res.set('Content-Security-Policy', CONTENT_SECURITY_POLICY);
     if (process.env.NODE_ENV === 'production') {
       res.set('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
     }
@@ -50,6 +68,27 @@ function createApp({ serveClient = true } = {}) {
   if (process.env.NODE_ENV !== 'test') {
     app.use((req, res, next) => {
       console.log(`[${new Date().toISOString()}] ${req.method} ${req.path}`);
+      next();
+    });
+  }
+
+  // TEMPORARY proxy diagnostic: logs only how many entries X-Forwarded-For has -
+  // never the addresses or the header - so the number of proxies in front of the
+  // app can be read from the hosting logs and TRUST_PROXY_HOPS confirmed. Logged
+  // the first time each count is seen and every 500 requests. Remove once settled.
+  if (process.env.NODE_ENV !== 'test' || process.env.PROXY_DIAGNOSTICS === 'true') {
+    const forwardedForCounts = new Map();
+    let forwardedForRequests = 0;
+    app.use((req, res, next) => {
+      const header = req.headers['x-forwarded-for'];
+      const entries = header ? String(header).split(',').filter((part) => part.trim()).length : 0;
+      const seen = forwardedForCounts.get(entries) || 0;
+      forwardedForCounts.set(entries, seen + 1);
+      forwardedForRequests += 1;
+      if (seen === 0 || forwardedForRequests % 500 === 0) {
+        const tally = [...forwardedForCounts].sort((a, b) => a[0] - b[0]).map(([n, count]) => `${n}:${count}`).join(' ');
+        console.log(`[proxy-diag] X-Forwarded-For entries on this request: ${entries}; requests by entry count so far: ${tally}`);
+      }
       next();
     });
   }
