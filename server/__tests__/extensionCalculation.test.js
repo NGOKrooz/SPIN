@@ -50,7 +50,7 @@ describe('calculateInternExtensionDays', () => {
   });
 
   it('sums excess across multiple completed rotations with different required durations', () => {
-    // Matches the exact scenario reported for Ugwu Benita: two 30-day units
+    // Matches the exact scenario reported for Test Intern Delta: two 30-day units
     // each run 1 day over, one 21-day unit run 4 days over.
     const rotations = [
       { status: 'completed', startDate: '2026-06-06', endDate: '2026-07-06', unit: unit(30) }, // 31 days -> +1
