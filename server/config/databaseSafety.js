@@ -21,6 +21,18 @@ function describeMongoUri(uri) {
   return { valid: true, scheme, hosts, isLocal };
 }
 
+// The database named in the connection string's path ('' when none is given, in
+// which case MongoDB would silently use its default "test" database).
+function databaseNameFromUri(uri) {
+  const match = /^mongodb(?:\+srv)?:\/\/(?:[^@/]*@)?[^/?]+\/([^?]*)/i.exec(String(uri || '').trim());
+  if (!match) return '';
+  try {
+    return decodeURIComponent(match[1]).trim();
+  } catch (err) {
+    return '';
+  }
+}
+
 // Snapshot of environment keys before dotenv runs; call first thing in an entry point.
 function snapshotEnvKeys() {
   return new Set(Object.keys(process.env));
@@ -64,6 +76,7 @@ function assertDatabaseTargetAllowed(uri, options) {
 module.exports = {
   CONFIRM_KEY,
   describeMongoUri,
+  databaseNameFromUri,
   snapshotEnvKeys,
   checkDatabaseTarget,
   assertDatabaseTargetAllowed,

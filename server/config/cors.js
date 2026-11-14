@@ -40,12 +40,24 @@ const parseAllowedOrigins = (value) => {
     .filter(Boolean);
 };
 
+// The app's own public URL (APP_URL) is always an allowed origin: browsers send
+// an Origin header on same-origin POSTs too, so without it sign-in would be
+// refused whenever CORS_ORIGIN was not also set.
+const appOrigin = () => {
+  try {
+    return process.env.APP_URL ? new URL(process.env.APP_URL).origin : '';
+  } catch (err) {
+    return '';
+  }
+};
+
 const getAllowedOrigins = () => {
   const configuredOrigins = [
     process.env.CORS_ALLOWED_ORIGINS,
     process.env.CORS_ORIGIN,
     process.env.FRONTEND_URL,
     process.env.CLIENT_URL,
+    appOrigin(),
   ].flatMap((value) => parseAllowedOrigins(value || ''));
   return Array.from(new Set([...configuredOrigins, ...defaultOrigins().map(normalizeOrigin)]));
 };
