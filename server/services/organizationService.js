@@ -99,6 +99,7 @@ async function registerOrganization(input) {
     fullName: input.adminName,
     email: input.adminEmail,
     passwordHash: input.passwordHash,
+    approvalStatus: input.approvalStatus || null,
   };
 
   if (await supportsTransactions()) {

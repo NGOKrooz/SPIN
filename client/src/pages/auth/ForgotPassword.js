@@ -3,8 +3,10 @@ import { Link } from 'react-router-dom';
 import { Button } from '../../components/ui/button';
 import AuthShell, { FormError, FormField, FormSuccess, inputClass, isEmail } from '../../components/auth/AuthShell';
 import { authAPI } from '../../services/api';
+import { emailUnavailable, usePublicConfig } from '../../hooks/usePublicConfig';
 
 export default function ForgotPassword() {
+  const { data: config } = usePublicConfig();
   const [email, setEmail] = useState('');
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
@@ -28,6 +30,21 @@ export default function ForgotPassword() {
       setSubmitting(false);
     }
   };
+
+  // Say so plainly rather than claim a link was sent.
+  if (emailUnavailable(config)) {
+    return (
+      <AuthShell
+        title="Reset your password"
+        footer={<Link to="/login" className="font-medium text-blue-700 hover:underline">Back to sign in</Link>}
+      >
+        <p className="text-sm text-gray-700" data-testid="reset-unavailable">
+          Password reset by email is not available on this deployment because it cannot send email.
+          Contact the SPIN team for help with your account.
+        </p>
+      </AuthShell>
+    );
+  }
 
   return (
     <AuthShell

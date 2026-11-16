@@ -22,8 +22,11 @@ services:
       # Public https URL of this service, used in password-reset and invitation links.
       - key: APP_URL
         sync: false
-      # Email delivery (Resend). Without these, no email is sent: invitations show a
-      # copyable link to the inviting administrator, and password reset is unavailable.
+      # Email delivery (Resend). Required in production: the server will not start
+      # without it while email verification is on. Invitation and reset links are
+      # only ever emailed, never shown in the app.
+      # A STAGING service without email instead sets ACCOUNT_VERIFICATION_MODE=manual_approval
+      # and SPIN_ENVIRONMENT=staging (never on this production service); see deploy/STAGING.md.
       - key: RESEND_API_KEY
         sync: false
       - key: EMAIL_FROM

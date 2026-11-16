@@ -27,7 +27,7 @@ const { audit } = require('../auth/audit');
 const mailer = require('../auth/mailer');
 const { runInBackground } = require('../auth/background');
 const { registerOrganization, RegistrationError } = require('../services/organizationService');
-const { registrationMode } = require('../config/authConfig');
+const { registrationMode, verificationMode } = require('../config/authConfig');
 
 const router = express.Router();
 
@@ -90,16 +90,28 @@ router.post('/register', sensitiveLimiter, async (req, res, next) => {
   if (Object.keys(errors).length) return validationResponse(res, errors);
 
   try {
+    const manualApproval = verificationMode() === 'manual_approval';
     const passwordHash = await hashPassword(req.body.password);
-    const { organization, user } = await registerOrganization({ ...values, passwordHash });
+    const { organization, user } = await registerOrganization({
+      ...values,
+      passwordHash,
+      approvalStatus: manualApproval ? 'pending' : null,
+    });
 
     const session = await startSession(req, res, user, organization._id);
     await audit(req, 'organization.registered', {
       actor: user._id,
       organization: organization._id,
       target: organization._id,
-      metadata: { slug: organization.slug },
+      metadata: { slug: organization.slug, approval: manualApproval ? 'pending' : undefined },
     });
+
+    // Manual approval (staging): no verification email is sent or claimed; a
+    // platform administrator decides instead.
+    if (manualApproval) {
+      const payload = await buildSessionPayload(user, session);
+      return res.status(201).json({ ...payload, emailDelivery: 'not_required' });
+    }
 
     const delivery = await sendNewAuthToken(user._id, 'email_verification', VERIFY_TOKEN_TTL_MS,
       (token) => mailer.sendEmailVerification({ to: user.email, token }));
@@ -293,6 +305,9 @@ router.post('/verify-email', sensitiveLimiter, async (req, res, next) => {
 // POST /api/auth/resend-verification
 router.post('/resend-verification', requireAuth, requireCsrf, sensitiveLimiter, async (req, res, next) => {
   try {
+    if (verificationMode() === 'manual_approval') {
+      return res.status(409).json({ error: 'Accounts on this server are approved by an administrator; no verification email is used.', code: 'VERIFICATION_NOT_USED' });
+    }
     if (req.user.emailVerified) return res.json({ success: true, emailDelivery: 'not_needed' });
 
     // Claim the cooldown window in one atomic update: of several simultaneous

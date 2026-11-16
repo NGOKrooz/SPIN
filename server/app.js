@@ -107,6 +107,8 @@ function createApp({ serveClient = true } = {}) {
   app.use('/api/auth', require('./routes/auth'));
   app.use('/api/invitations', require('./routes/invitations'));
   app.use('/api/organizations', require('./routes/organizations'));
+  // Platform administration (registration review). No tenant scope, no hospital data.
+  app.use('/api/platform', require('./routes/platform'));
   app.use('/api/public', require('./routes/organizations').publicRouter);
   app.use('/api/config', require('./routes/config'));
 

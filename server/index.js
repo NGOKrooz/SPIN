@@ -39,7 +39,7 @@ if (missingEnvVars.length > 0) {
   process.exit(1);
 }
 
-const { checkAuthConfiguration, registrationMode } = require('./config/authConfig');
+const { checkAuthConfiguration, registrationMode, verificationMode } = require('./config/authConfig');
 const configErrors = checkAuthConfiguration();
 if (configErrors.length > 0) {
   console.error('');
@@ -62,7 +62,9 @@ console.log(`🔌 Port: ${process.env.PORT || 5000}`);
 console.log(`🗄️  Database: ${checkDatabaseTarget(process.env.MONGO_URI, { preexistingKeys: preexistingEnvKeys }).target}`);
 console.log(`🔒 Auth: individual accounts, cookie sessions (SameSite=${process.env.COOKIE_SAMESITE || 'lax'})`);
 console.log(`✉️  Email: ${require('./auth/mailer').isConfigured() ? 'Configured ✓' : 'Not configured ⚠️'}`);
-console.log(`📝 Registration: ${registrationMode() === 'open' ? 'open' : 'invite only'}; email verification required`);
+console.log(`📝 Registration: ${registrationMode() === 'open' ? 'open' : 'invite only'}; ${verificationMode() === 'manual_approval'
+  ? `MANUAL APPROVAL by a platform administrator (SPIN_ENVIRONMENT=${process.env.SPIN_ENVIRONMENT}; staging only)`
+  : 'email verification required'}`);
 console.log(`🔄 Auto-Rotation: ${process.env.AUTO_ROTATION !== 'false' ? 'Enabled' : 'Disabled'}`);
 console.log(`🌐 CORS allowed origins: ${getAllowedOrigins().join(', ')}`);
 console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');

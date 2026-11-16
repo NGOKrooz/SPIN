@@ -12,4 +12,7 @@ export function usePublicConfig() {
   });
 }
 
-export const isInviteOnly = (config) => Boolean(config && config.registrationMode === 'invite_only');
+// Staging without an email provider: reset and invitation emails cannot be sent.
+export const emailUnavailable = (config) => Boolean(config && config.emailDeliveryAvailable === false);
+
+export const isInviteOnly =(config) => Boolean(config && config.registrationMode === 'invite_only');

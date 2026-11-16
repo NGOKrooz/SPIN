@@ -1,6 +1,8 @@
 const Membership = require('../models/Membership');
 const Organization = require('../models/Organization');
 const { permissionsForRole } = require('./permissions');
+const { accountAccessState } = require('./access');
+const { verificationMode } = require('../config/authConfig');
 
 // Picks the organization a fresh session should open: the preferred one if the
 // user is an active member of it, otherwise their earliest active membership.
@@ -37,6 +39,9 @@ async function buildSessionPayload(user, session) {
 
   return {
     user: user.toPublicJSON(),
+    // Whether this account may open workspaces (see auth/access.js).
+    access: accountAccessState(user),
+    verificationMode: verificationMode(),
     organization,
     role,
     permissions: role ? permissionsForRole(role) : [],

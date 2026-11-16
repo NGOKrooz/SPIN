@@ -98,6 +98,11 @@ function AccountMenu({ align = 'right' }) {
             </div>
           )}
           <div className="border-t border-gray-100 py-1">
+            {user.isPlatformAdmin && (
+              <Link to="/platform" role="menuitem" className="block rounded px-3 py-1.5 text-gray-700 hover:bg-gray-100" onClick={() => setOpen(false)}>
+                Platform admin
+              </Link>
+            )}
             <Link to="/settings" role="menuitem" className="block rounded px-3 py-1.5 text-gray-700 hover:bg-gray-100" onClick={() => setOpen(false)}>
               Account &amp; password
             </Link>

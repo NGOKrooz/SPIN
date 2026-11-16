@@ -181,6 +181,13 @@ export const configAPI = {
   getPublic: () => http.get('/config'),
 };
 
+// Platform administration (registration review). Platform administrators only.
+export const platformAPI = {
+  listRegistrations: (status = 'pending') => http.get('/platform/registrations', { params: { status } }),
+  approve: (userId) => http.post(`/platform/registrations/${encodeURIComponent(userId)}/approve`),
+  reject: (userId, reason) => http.post(`/platform/registrations/${encodeURIComponent(userId)}/reject`, { reason }),
+};
+
 // Hospital workspace, staff and invitations
 export const organizationAPI = {
   getCurrent: () => http.get('/organizations/current'),

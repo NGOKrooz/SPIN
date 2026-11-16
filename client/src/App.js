@@ -2,7 +2,8 @@ import React from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { Toaster } from './components/ui/toaster';
 import Layout from './components/Layout';
-import { RequireAuth, PublicOnly, RequirePermission } from './components/auth/RouteGuards';
+import { RequireAuth, PublicOnly, RequirePermission, RequirePlatformAdmin } from './components/auth/RouteGuards';
+import PlatformAdmin from './pages/PlatformAdmin';
 import Dashboard from './pages/Dashboard';
 import Interns from './pages/Interns';
 import Units from './pages/Units';
@@ -33,6 +34,9 @@ function App() {
         <Route path="reset-password" element={<ResetPassword />} />
         <Route path="verify-email" element={<VerifyEmail />} />
         <Route path="accept-invite" element={<AcceptInvite />} />
+
+        {/* Platform console: no hospital workspace required. */}
+        <Route path="platform" element={<RequirePlatformAdmin><PlatformAdmin /></RequirePlatformAdmin>} />
 
         <Route element={<RequireAuth />}>
           <Route path="/" element={<Layout />}>

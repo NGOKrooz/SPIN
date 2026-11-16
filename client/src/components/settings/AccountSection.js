@@ -10,7 +10,9 @@ import { authAPI } from '../../services/api';
 const EMPTY = { currentPassword: '', password: '', passwordConfirm: '' };
 
 export default function AccountSection() {
-  const { user, role, organization, logout } = useAuth();
+  const { user, role, organization, session, logout } = useAuth();
+  // Staging manual approval does not verify emails, so the chip would be noise there.
+  const emailMode = !session || session.verificationMode !== 'manual_approval';
   const navigate = useNavigate();
   const [values, setValues] = useState(EMPTY);
   const [errors, setErrors] = useState({});
@@ -64,7 +66,7 @@ export default function AccountSection() {
             <dt className="text-gray-500">Email</dt>
             <dd className="font-medium text-gray-900">
               {user.email}
-              {!user.emailVerified && <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-800">unverified</span>}
+              {emailMode && !user.emailVerified && <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-800">unverified</span>}
             </dd>
           </div>
           <div><dt className="text-gray-500">Hospital</dt><dd className="font-medium text-gray-900">{organization && organization.name}</dd></div>

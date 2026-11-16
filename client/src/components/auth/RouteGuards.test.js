@@ -1,0 +1,94 @@
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { RequireAuth, RequirePlatformAdmin } from './RouteGuards';
+import { useAuth } from '../../contexts/AuthContext';
+
+jest.mock('../../contexts/AuthContext', () => ({ useAuth: jest.fn() }));
+jest.mock('../../services/api', () => ({ organizationAPI: { uploadLogo: jest.fn() } }));
+jest.mock('./VerifyEmailPending', () => () => <p>VERIFY-EMAIL</p>);
+jest.mock('./AccountApprovalPending', () => () => <p>APPROVAL-PENDING</p>);
+
+const baseSession = {
+  status: 'authenticated',
+  user: { email: 'owner@alpha.example', emailVerified: true, isPlatformAdmin: false },
+  access: 'ok',
+  organization: { id: 'org1', name: 'Alpha' },
+  memberships: [],
+  can: () => true,
+  refresh: jest.fn(),
+  switchOrganization: jest.fn(),
+  logout: jest.fn(),
+};
+
+// Tells React this is a test environment that wraps updates in act().
+global.IS_REACT_ACT_ENVIRONMENT = true;
+
+let container;
+let root;
+beforeEach(() => {
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+});
+
+function renderAt(path, auth) {
+  useAuth.mockReturnValue({ ...baseSession, ...auth });
+  act(() => {
+    root.render(
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/login" element={<p>LOGIN</p>} />
+          <Route path="/platform" element={<RequirePlatformAdmin><p>PLATFORM</p></RequirePlatformAdmin>} />
+          <Route element={<RequireAuth />}>
+            <Route path="/" element={<p>WORKSPACE</p>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    );
+  });
+  return container.textContent;
+}
+
+describe('workspace guard', () => {
+  it('opens the workspace only when the server says access is ok', () => {
+    expect(renderAt('/', {})).toBe('WORKSPACE');
+  });
+
+  it('shows the approval screen for pending and rejected registrations, even with a verified email', () => {
+    expect(renderAt('/', { access: 'pending_approval' })).toBe('APPROVAL-PENDING');
+    expect(renderAt('/', { access: 'rejected' })).toBe('APPROVAL-PENDING');
+  });
+
+  it('shows the verify-email screen in email mode', () => {
+    expect(renderAt('/', { access: 'email_unverified', user: { ...baseSession.user, emailVerified: false } })).toBe('VERIFY-EMAIL');
+  });
+
+  it('sends signed-out visitors to sign in', () => {
+    expect(renderAt('/', { status: 'anonymous', user: null, access: null })).toBe('LOGIN');
+  });
+});
+
+describe('platform console guard', () => {
+  it('is open to approved platform administrators without a workspace', () => {
+    const admin = { ...baseSession.user, isPlatformAdmin: true };
+    expect(renderAt('/platform', { user: admin, organization: null })).toBe('PLATFORM');
+  });
+
+  it('is closed to ordinary hospital administrators', () => {
+    expect(renderAt('/platform', {})).toBe('WORKSPACE');
+  });
+
+  it('is closed to a platform administrator whose own account is pending', () => {
+    const admin = { ...baseSession.user, isPlatformAdmin: true };
+    expect(renderAt('/platform', { user: admin, access: 'pending_approval' })).toBe('APPROVAL-PENDING');
+  });
+
+  it('sends signed-out visitors to sign in', () => {
+    expect(renderAt('/platform', { status: 'anonymous', user: null, access: null })).toBe('LOGIN');
+  });
+});

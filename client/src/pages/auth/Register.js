@@ -75,7 +75,7 @@ export default function Register() {
     setSubmitting(true);
     try {
       await register(values);
-      // The workspace opens after email verification; the logo is uploaded then.
+      // The workspace opens after email verification (or, on staging, approval); the logo is uploaded then.
       let logoFailed = false;
       if (logo) {
         try {

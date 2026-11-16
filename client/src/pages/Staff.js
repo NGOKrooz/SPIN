@@ -7,6 +7,7 @@ import { FormError, FormField, inputClass, isEmail } from '../components/auth/Au
 import { useAuth, ROLE_LABELS } from '../contexts/AuthContext';
 import { useToast } from '../hooks/use-toast';
 import { organizationAPI } from '../services/api';
+import { emailUnavailable, usePublicConfig } from '../hooks/usePublicConfig';
 
 const ROLE_RANK = { viewer: 1, rotation_manager: 2, admin: 3, owner: 4 };
 const ROLE_HELP = {
@@ -26,6 +27,8 @@ const formatDate = (value) => (value ? new Date(value).toLocaleDateString(undefi
 export default function Staff() {
   const { role: myRole, organization } = useAuth();
   const { toast } = useToast();
+  const { data: publicConfig } = usePublicConfig();
+  const noEmail = emailUnavailable(publicConfig);
   const queryClient = useQueryClient();
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState('viewer');
@@ -100,6 +103,11 @@ export default function Staff() {
             <CardDescription>Invitations are single-use and expire after 7 days.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
+            {noEmail && (
+              <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-900" data-testid="invites-unavailable">
+                Invitations are sent by email, which is not available on this deployment, so they cannot be sent here.
+              </p>
+            )}
             <form onSubmit={submitInvite} className="grid gap-3 sm:grid-cols-[1fr_220px_auto] sm:items-end" noValidate>
               <FormField id="inviteEmail" label="Email">
                 <input id="inviteEmail" type="email" className={inputClass(Boolean(inviteError))} value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} />
@@ -109,7 +117,7 @@ export default function Staff() {
                   {roles.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
                 </select>
               </FormField>
-              <Button type="submit" variant="hospital" disabled={inviteMutation.isPending}>
+              <Button type="submit" variant="hospital" disabled={inviteMutation.isPending || noEmail}>
                 {inviteMutation.isPending ? 'Inviting…' : 'Send invitation'}
               </Button>
             </form>

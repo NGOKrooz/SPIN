@@ -1,5 +1,14 @@
+const fs = require('fs');
+const path = require('path');
 const mongoose = require('mongoose');
 const { assertDatabaseTargetAllowed, databaseNameFromUri } = require('./databaseSafety');
+
+// Registers every model, so the checks below see all hospital-scoped
+// collections whichever entry point (the server or a script) connects.
+function loadAllModels() {
+  const dir = path.join(__dirname, '..', 'models');
+  fs.readdirSync(dir).filter((file) => file.endsWith('.js')).forEach((file) => require(path.join(dir, file)));
+}
 
 // Hospital-scoped collections may only hold records that belong to a hospital.
 // Records without an organizationId mean this is the old single-hospital
@@ -26,6 +35,7 @@ async function assertNoUnscopedRecords(db) {
 
 const connectDB = async ({ preexistingEnvKeys = null } = {}) => {
   try {
+    loadAllModels();
     const mongoUri = process.env.MONGO_URI;
 
     if (!mongoUri) {

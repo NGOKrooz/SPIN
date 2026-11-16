@@ -5,6 +5,7 @@ const { SESSION_COOKIE, findValidSession, clearSessionCookie } = require('./sess
 const { hasPermission } = require('./permissions');
 const { safeEqual } = require('./credentials');
 const { runWithTenant } = require('../tenancy/tenantContext');
+const { accountAccessState, accessDenial } = require('./access');
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -71,13 +72,13 @@ function requireCsrf(req, res, next) {
 // Resolves the session's active organization to a live membership. The
 // organization always comes from the server-side session, never the client.
 // Every hospital workspace route goes through here, so this is also where an
-// unverified email address is turned away (sign-in, /me, verification and
-// resending stay available).
+// account that may not open workspaces yet is turned away: unverified email, or
+// (staging manual approval) pending or rejected registration. Sign-in, /me,
+// verification and resending stay available.
 async function requireOrganization(req, res, next) {
   try {
-    if (!req.user.emailVerified) {
-      return res.status(403).json({ error: 'Verify your email address to open this workspace', code: 'EMAIL_NOT_VERIFIED' });
-    }
+    const access = accountAccessState(req.user);
+    if (access !== 'ok') return res.status(403).json(accessDenial(access));
 
     const orgId = req.session && req.session.activeOrganization;
     if (!orgId) {

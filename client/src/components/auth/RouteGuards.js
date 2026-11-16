@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import AuthShell from './AuthShell';
 import VerifyEmailPending from './VerifyEmailPending';
+import AccountApprovalPending from './AccountApprovalPending';
 import { Button } from '../ui/button';
 import { useAuth } from '../../contexts/AuthContext';
 import { organizationAPI } from '../../services/api';
@@ -15,10 +16,19 @@ function FullPageSpinner() {
   );
 }
 
+// The server's decision (session.access); older payloads only had emailVerified.
+const accessOf = (access, user) => access || (user && user.emailVerified ? 'ok' : 'email_unverified');
+
+// Shown instead of the workspace when the account may not open it yet.
+function AccessGate({ access }) {
+  if (access === 'pending_approval' || access === 'rejected') return <AccountApprovalPending />;
+  return <VerifyEmailPending />;
+}
+
 // Uploads a logo chosen at registration once the owner's workspace is open.
 function usePendingLogoUpload() {
-  const { user, organization, can, refresh } = useAuth();
-  const ready = Boolean(user && user.emailVerified && organization && can('organization:manage'));
+  const { user, access, organization, can, refresh } = useAuth();
+  const ready = Boolean(user && accessOf(access, user) === 'ok' && organization && can('organization:manage'));
   const email = user ? user.email : null;
 
   useEffect(() => {
@@ -29,9 +39,10 @@ function usePendingLogoUpload() {
   }, [ready, email, refresh]);
 }
 
-// Requires a signed-in user with a verified email and an active hospital workspace.
+// Requires a signed-in user whose account may open workspaces (verified email,
+// or approved registration on staging) and an active hospital workspace.
 export function RequireAuth() {
-  const { status, organization, user, memberships, switchOrganization, logout } = useAuth();
+  const { status, organization, user, access, memberships, switchOrganization, logout } = useAuth();
   const location = useLocation();
   usePendingLogoUpload();
 
@@ -40,8 +51,9 @@ export function RequireAuth() {
     return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />;
   }
 
-  // The API refuses workspace data until the email is verified; say why here.
-  if (!user.emailVerified) return <VerifyEmailPending />;
+  // The API refuses workspace data until then; say why here.
+  const state = accessOf(access, user);
+  if (state !== 'ok') return <AccessGate access={state} />;
 
   if (!organization) {
     return (
@@ -77,6 +89,21 @@ export function PublicOnly() {
     return <Navigate to={(location.state && location.state.from) || '/'} replace />;
   }
   return <Outlet />;
+}
+
+// The platform console: signed-in platform administrators whose own account may
+// open workspaces. No hospital workspace is needed. The API enforces this too.
+export function RequirePlatformAdmin({ children }) {
+  const { status, user, access } = useAuth();
+  const location = useLocation();
+  if (status === 'loading') return <FullPageSpinner />;
+  if (status !== 'authenticated') {
+    return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />;
+  }
+  const state = accessOf(access, user);
+  if (state !== 'ok') return <AccessGate access={state} />;
+  if (!user.isPlatformAdmin) return <Navigate to="/" replace />;
+  return children;
 }
 
 // Hides a page from roles that lack the permission (the API enforces it regardless).

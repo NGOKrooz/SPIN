@@ -81,6 +81,8 @@ export function AuthProvider({ children }) {
     status,
     session,
     user: session ? session.user : null,
+    // Server-decided: ok | email_unverified | pending_approval | rejected.
+    access: session ? session.access : null,
     organization: session ? session.organization : null,
     role: session ? session.role : null,
     memberships: session ? session.memberships : [],

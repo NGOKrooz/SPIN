@@ -11,6 +11,7 @@ const { buildSessionPayload } = require('../auth/profile');
 const { sensitiveLimiter } = require('../auth/rateLimit');
 const { clean } = require('../auth/validation');
 const { audit } = require('../auth/audit');
+const { verificationMode } = require('../config/authConfig');
 
 const router = express.Router();
 const INVALID = 'This invitation is invalid, has expired or has already been used.';
@@ -79,6 +80,8 @@ router.post('/accept', sensitiveLimiter, requireCsrf, async (req, res, next) => 
         email: invitation.email,
         passwordHash: await hashPassword(req.body.password),
         emailVerified: true,
+        // Staging manual approval: every new account waits for a platform administrator.
+        approvalStatus: verificationMode() === 'manual_approval' ? 'pending' : null,
       });
       createdUser = true;
     }
