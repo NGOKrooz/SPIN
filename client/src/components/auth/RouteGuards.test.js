@@ -71,6 +71,17 @@ describe('workspace guard', () => {
   it('sends signed-out visitors to sign in', () => {
     expect(renderAt('/', { status: 'anonymous', user: null, access: null })).toBe('LOGIN');
   });
+
+  it('takes a platform administrator with no hospital to the platform console', () => {
+    const admin = { ...baseSession.user, isPlatformAdmin: true };
+    expect(renderAt('/', { user: admin, organization: null, memberships: [] })).toBe('PLATFORM');
+  });
+
+  it('keeps an ordinary user with no hospital on the no-workspace screen', () => {
+    const text = renderAt('/', { organization: null, memberships: [] });
+    expect(text).toContain('No active workspace');
+    expect(text).not.toContain('platform console');
+  });
 });
 
 describe('platform console guard', () => {

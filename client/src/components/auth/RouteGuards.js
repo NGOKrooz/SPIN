@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { Navigate, Outlet, useLocation } from 'react-router-dom';
+import { Link, Navigate, Outlet, useLocation } from 'react-router-dom';
 import AuthShell from './AuthShell';
 import VerifyEmailPending from './VerifyEmailPending';
 import AccountApprovalPending from './AccountApprovalPending';
@@ -56,6 +56,8 @@ export function RequireAuth() {
   if (state !== 'ok') return <AccessGate access={state} />;
 
   if (!organization) {
+    // A platform administrator with no hospital of their own works from the console.
+    if (user.isPlatformAdmin && memberships.length === 0) return <Navigate to="/platform" replace />;
     return (
       <AuthShell title="No active workspace" subtitle={`Signed in as ${user.email}`}>
         {memberships.length > 0 ? (
@@ -71,6 +73,9 @@ export function RequireAuth() {
           <p className="text-sm text-gray-600">
             Your account is not an active member of any hospital workspace. Ask your hospital administrator for an invitation.
           </p>
+        )}
+        {user.isPlatformAdmin && (
+          <Button asChild variant="outline" className="mt-4 w-full"><Link to="/platform">Open the platform console</Link></Button>
         )}
         <Button variant="ghost" className="mt-4 w-full" onClick={() => logout()}>Sign out</Button>
       </AuthShell>

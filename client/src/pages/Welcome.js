@@ -8,7 +8,10 @@ import { authAPI } from '../services/api';
 
 // Post-registration onboarding: the workspace exists; guide the owner through setup.
 export default function Welcome() {
-  const { organization, user, can } = useAuth();
+  const { organization, user, session, can } = useAuth();
+  // Only email-verification mode sends verification links. Under staging manual
+  // approval nothing is emailed, so nothing may claim a link was sent.
+  const showVerifyEmail = Boolean(user && !user.emailVerified && session && session.verificationMode === 'email');
   const location = useLocation();
   const logoFailed = Boolean(location.state && location.state.logoFailed);
   const [resendState, setResendState] = useState('');
@@ -70,7 +73,7 @@ export default function Welcome() {
         </div>
       )}
 
-      {user && !user.emailVerified && (
+      {showVerifyEmail && (
         <Card className="border-0 bg-white/70 shadow-sm backdrop-blur">
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base"><MailCheck className="h-5 w-5" /> Verify your email</CardTitle>
