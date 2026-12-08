@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { authAPI, setCsrfToken } from '../services/api';
+import { authAPI, platformAPI, setCsrfToken, setWorkspaceId } from '../services/api';
+import { toast } from '../hooks/use-toast';
 
 const AuthContext = createContext(null);
 
@@ -14,10 +15,12 @@ export function AuthProvider({ children }) {
   const applySession = useCallback((payload) => {
     if (payload && payload.user) {
       setCsrfToken(payload.csrfToken);
+      setWorkspaceId(payload.organization ? payload.organization.id : null);
       setSession(payload);
       setStatus('authenticated');
     } else {
       setCsrfToken(null);
+      setWorkspaceId(null);
       setSession(null);
       setStatus('anonymous');
     }
@@ -47,6 +50,43 @@ export function AuthProvider({ children }) {
     return () => window.removeEventListener('spin:unauthorized', onUnauthorized);
   }, [applySession, queryClient]);
 
+  // The server refused a request because this page shows a hospital the
+  // session no longer has open (changed in another tab) or one that has been
+  // suspended. Reload the session and drop cached hospital data, so nothing
+  // from one hospital is shown under another's name.
+  useEffect(() => {
+    let reloading = false;
+    const onWorkspaceChanged = async (event) => {
+      if (reloading) return;
+      reloading = true;
+      if (event && event.detail && event.detail.code === 'WORKSPACE_CHANGED') {
+        // Replaces any earlier toast, so a stale 'Saved' cannot be mistaken for this request.
+        toast({
+          title: 'Workspace changed in another tab',
+          description: 'Another tab opened a different hospital, so this request was not applied. This page now shows the hospital that is open.',
+          variant: 'destructive',
+        });
+      }
+      try {
+        // Same order as switching hospitals: drop the old hospital's data, then
+        // show the session the server reports.
+        let payload;
+        try {
+          payload = await authAPI.me();
+        } catch (err) {
+          if (err.status !== 401) return; // offline: keep the page; the next request retries
+          payload = null;
+        }
+        queryClient.clear();
+        applySession(payload);
+      } finally {
+        reloading = false;
+      }
+    };
+    window.addEventListener('spin:workspace-changed', onWorkspaceChanged);
+    return () => window.removeEventListener('spin:workspace-changed', onWorkspaceChanged);
+  }, [applySession, queryClient]);
+
   const login = useCallback(async (email, password) => {
     queryClient.clear();
     return applySession(await authAPI.login(email, password));
@@ -72,6 +112,13 @@ export function AuthProvider({ children }) {
     return applySession(payload);
   }, [applySession, queryClient]);
 
+  // Platform Superusers: make any active hospital the session's workspace.
+  const openHospital = useCallback(async (organizationId) => {
+    const payload = await platformAPI.openHospital(organizationId);
+    queryClient.clear();
+    return applySession(payload);
+  }, [applySession, queryClient]);
+
   const can = useCallback(
     (permission) => Boolean(session && session.permissions && session.permissions.includes(permission)),
     [session]
@@ -86,6 +133,8 @@ export function AuthProvider({ children }) {
     organization: session ? session.organization : null,
     role: session ? session.role : null,
     memberships: session ? session.memberships : [],
+    // 'membership', or 'platform' when a Platform Superuser opened this hospital.
+    accessMode: session ? session.accessMode || null : null,
     can,
     refresh,
     applySession,
@@ -93,7 +142,8 @@ export function AuthProvider({ children }) {
     register,
     logout,
     switchOrganization,
-  }), [status, session, can, refresh, applySession, login, register, logout, switchOrganization]);
+    openHospital,
+  }), [status, session, can, refresh, applySession, login, register, logout, switchOrganization, openHospital]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
@@ -102,6 +152,14 @@ export function useAuth() {
   const ctx = useContext(AuthContext);
   if (!ctx) throw new Error('useAuth must be used inside AuthProvider');
   return ctx;
+}
+
+// Where a freshly signed-in account starts: Platform Superusers in the platform
+// console, everyone else in their hospital workspace. An explicit destination
+// (e.g. an invitation link that sent them to sign in) still wins.
+export function homePathFor(payload, requested) {
+  if (requested && requested !== '/') return requested;
+  return payload && payload.user && payload.user.isPlatformAdmin && payload.access === 'ok' ? '/platform' : '/';
 }
 
 export const ROLE_LABELS = {

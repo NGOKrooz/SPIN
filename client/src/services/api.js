@@ -35,6 +35,14 @@ export const setCsrfToken = (token) => {
   csrfToken = token || null;
 };
 
+// The hospital this page is showing. Sent with every request so the server can
+// refuse one made after another tab moved the session to a different hospital
+// (WORKSPACE_CHANGED), instead of applying it to the wrong hospital.
+let workspaceId = null;
+export const setWorkspaceId = (id) => {
+  workspaceId = id || null;
+};
+
 http.interceptors.request.use((config) => {
   // Misconfigured API URL: fail loudly instead of guessing a destination.
   if (apiConfigError) {
@@ -44,6 +52,7 @@ http.interceptors.request.use((config) => {
   if (csrfToken && !['get', 'head', 'options'].includes(method)) {
     config.headers['X-CSRF-Token'] = csrfToken;
   }
+  if (workspaceId) config.headers['X-Organization-Id'] = workspaceId;
   return config;
 });
 
@@ -63,6 +72,11 @@ http.interceptors.response.use(
     const isSessionCheck = error.config?.url === '/auth/me';
     if (status === 401 && !isSessionCheck) {
       window.dispatchEvent(new CustomEvent('spin:unauthorized'));
+    }
+    // The workspace moved (another tab) or was suspended: reload the session so
+    // the page shows where the account actually is, or the suspension notice.
+    if (data?.code === 'WORKSPACE_CHANGED' || data?.code === 'ORGANIZATION_SUSPENDED') {
+      window.dispatchEvent(new CustomEvent('spin:workspace-changed', { detail: { code: data.code } }));
     }
     return Promise.reject({
       message,
@@ -181,11 +195,33 @@ export const configAPI = {
   getPublic: () => http.get('/config'),
 };
 
-// Platform administration (registration review). Platform administrators only.
+// Platform console. Platform Superusers only (the API enforces it).
+const segment = (value) => encodeURIComponent(value);
 export const platformAPI = {
-  listRegistrations: (status = 'pending') => http.get('/platform/registrations', { params: { status } }),
-  approve: (userId) => http.post(`/platform/registrations/${encodeURIComponent(userId)}/approve`),
-  reject: (userId, reason) => http.post(`/platform/registrations/${encodeURIComponent(userId)}/reject`, { reason }),
+  overview: () => http.get('/platform/overview'),
+  listHospitals: (params = {}) => http.get('/platform/hospitals', { params }),
+  getHospital: (hospitalId) => http.get(`/platform/hospitals/${segment(hospitalId)}`),
+  openHospital: (hospitalId) => http.post(`/platform/hospitals/${segment(hospitalId)}/open`),
+  suspendHospital: (hospitalId, reason) => http.post(`/platform/hospitals/${segment(hospitalId)}/suspend`, { reason }),
+  reactivateHospital: (hospitalId) => http.post(`/platform/hospitals/${segment(hospitalId)}/reactivate`),
+  listUsers: (params = {}) => http.get('/platform/users', { params }),
+  deactivateUser: (userId) => http.post(`/platform/users/${segment(userId)}/deactivate`),
+  reactivateUser: (userId) => http.post(`/platform/users/${segment(userId)}/reactivate`),
+  listRegistrations: (status = 'pending', page = 1) => http.get('/platform/registrations', { params: { status, page } }),
+  approve: (userId) => http.post(`/platform/registrations/${segment(userId)}/approve`),
+  reject: (userId, reason) => http.post(`/platform/registrations/${segment(userId)}/reject`, { reason }),
+  listSuperusers: () => http.get('/platform/superusers'),
+  listInvitations: () => http.get('/platform/invitations'),
+  invite: (email, currentPassword) => http.post('/platform/invitations', { email, currentPassword }),
+  revokeInvitation: (invitationId) => http.delete(`/platform/invitations/${segment(invitationId)}`),
+  auditLog: (params = {}) => http.get('/platform/audit', { params }),
+  settings: () => http.get('/platform/settings'),
+};
+
+// Accepting a Platform Superuser invitation (token from the invitation link).
+export const platformInvitationAPI = {
+  lookup: (token) => http.post('/platform-invitations/lookup', { token }),
+  accept: (data) => http.post('/platform-invitations/accept', data),
 };
 
 // Hospital workspace, staff and invitations
@@ -202,7 +238,9 @@ export const organizationAPI = {
   updateMember: (membershipId, data) => http.patch(`/organizations/current/members/${membershipId}`, data),
   invite: (data) => http.post('/organizations/current/invitations', data),
   revokeInvitation: (id) => http.delete(`/organizations/current/invitations/${id}`),
-  getAuditLog: () => http.get('/organizations/current/audit-log'),
+  getAuditLog: ({ platformOnly = false, before } = {}) => http.get('/organizations/current/audit-log', {
+    params: { ...(platformOnly ? { platformOnly: 'true' } : {}), ...(before ? { before } : {}) },
+  }),
 };
 
 export const invitationAPI = {

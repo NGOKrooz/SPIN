@@ -1,10 +1,13 @@
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { RequireAuth, RequirePlatformAdmin } from './RouteGuards';
+import { PublicOnly, RequireAuth, RequirePlatformAdmin } from './RouteGuards';
 import { useAuth } from '../../contexts/AuthContext';
 
-jest.mock('../../contexts/AuthContext', () => ({ useAuth: jest.fn() }));
+jest.mock('../../contexts/AuthContext', () => ({
+  useAuth: jest.fn(),
+  homePathFor: jest.requireActual('../../contexts/AuthContext').homePathFor,
+}));
 jest.mock('../../services/api', () => ({ organizationAPI: { uploadLogo: jest.fn() } }));
 jest.mock('./VerifyEmailPending', () => () => <p>VERIFY-EMAIL</p>);
 jest.mock('./AccountApprovalPending', () => () => <p>APPROVAL-PENDING</p>);
@@ -42,7 +45,9 @@ function renderAt(path, auth) {
     root.render(
       <MemoryRouter initialEntries={[path]}>
         <Routes>
-          <Route path="/login" element={<p>LOGIN</p>} />
+          <Route element={<PublicOnly />}>
+            <Route path="/login" element={<p>LOGIN</p>} />
+          </Route>
           <Route path="/platform" element={<RequirePlatformAdmin><p>PLATFORM</p></RequirePlatformAdmin>} />
           <Route element={<RequireAuth />}>
             <Route path="/" element={<p>WORKSPACE</p>} />
@@ -77,10 +82,30 @@ describe('workspace guard', () => {
     expect(renderAt('/', { user: admin, organization: null, memberships: [] })).toBe('PLATFORM');
   });
 
+  it('takes a Platform Superuser whose memberships are all closed to the console, not a dead end', () => {
+    const admin = { ...baseSession.user, isPlatformAdmin: true };
+    const memberships = [{ organizationId: 'org1', name: 'Alpha', role: 'owner' }];
+    expect(renderAt('/', { user: admin, organization: null, memberships })).toBe('PLATFORM');
+  });
+
   it('keeps an ordinary user with no hospital on the no-workspace screen', () => {
     const text = renderAt('/', { organization: null, memberships: [] });
     expect(text).toContain('No active workspace');
     expect(text).not.toContain('platform console');
+  });
+
+  it('tells staff of a suspended hospital why, and offers only their open workspaces', () => {
+    const memberships = [
+      { organizationId: 'org1', name: 'Alpha', status: 'suspended' },
+      { organizationId: 'org2', name: 'Bravo', status: 'active' },
+    ];
+    const session = { suspendedOrganization: { name: 'Alpha', reason: 'Unpaid subscription' } };
+    const text = renderAt('/', { organization: null, memberships, session });
+    expect(text).toContain('Workspace suspended');
+    expect(text).toContain('Alpha has been suspended by the SPIN platform team');
+    expect(text).toContain('Reason given: Unpaid subscription');
+    expect(container.querySelectorAll('button')).toHaveLength(2); // Bravo, Sign out
+    expect(text).toContain('Bravo');
   });
 });
 
@@ -101,5 +126,16 @@ describe('platform console guard', () => {
 
   it('sends signed-out visitors to sign in', () => {
     expect(renderAt('/platform', { status: 'anonymous', user: null, access: null })).toBe('LOGIN');
+  });
+});
+
+describe('signed-in visitors to the sign-in page', () => {
+  it('send Platform Superusers to the console', () => {
+    const admin = { ...baseSession.user, isPlatformAdmin: true };
+    expect(renderAt('/login', { user: admin, session: { user: admin, access: 'ok' } })).toBe('PLATFORM');
+  });
+
+  it('send hospital users to their workspace', () => {
+    expect(renderAt('/login', { session: { user: baseSession.user, access: 'ok' } })).toBe('WORKSPACE');
   });
 });

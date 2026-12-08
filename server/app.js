@@ -107,8 +107,11 @@ function createApp({ serveClient = true } = {}) {
   app.use('/api/auth', require('./routes/auth'));
   app.use('/api/invitations', require('./routes/invitations'));
   app.use('/api/organizations', require('./routes/organizations'));
-  // Platform administration (registration review). No tenant scope, no hospital data.
+  // Platform console (Platform Superusers only). No tenant scope, no hospital
+  // records; hospital work happens in the opened workspace, through the routes below.
   app.use('/api/platform', require('./routes/platform'));
+  // Accepting a superuser invitation (public, token-gated).
+  app.use('/api/platform-invitations', require('./routes/platformInvitations'));
   app.use('/api/public', require('./routes/organizations').publicRouter);
   app.use('/api/config', require('./routes/config'));
 

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Button } from '../../components/ui/button';
 import AuthShell, { FormError, FormField, inputClass } from '../../components/auth/AuthShell';
-import { useAuth } from '../../contexts/AuthContext';
+import { useAuth, homePathFor } from '../../contexts/AuthContext';
 import { usePublicConfig, isInviteOnly } from '../../hooks/usePublicConfig';
 
 export default function Login() {
@@ -15,7 +15,7 @@ export default function Login() {
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const redirectTo = (location.state && location.state.from) || '/';
+  const requested = location.state && location.state.from;
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -27,8 +27,8 @@ export default function Login() {
     }
     setSubmitting(true);
     try {
-      await login(email.trim(), password);
-      navigate(redirectTo, { replace: true });
+      const payload = await login(email.trim(), password);
+      navigate(homePathFor(payload, requested), { replace: true });
     } catch (err) {
       setError(err.message || 'Sign-in failed. Please try again.');
       setSubmitting(false);

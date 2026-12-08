@@ -1,11 +1,11 @@
 const User = require('../models/User');
-const Membership = require('../models/Membership');
-const Organization = require('../models/Organization');
 const { SESSION_COOKIE, findValidSession, clearSessionCookie } = require('./sessions');
 const { hasPermission } = require('./permissions');
 const { safeEqual } = require('./credentials');
 const { runWithTenant } = require('../tenancy/tenantContext');
 const { accountAccessState, accessDenial } = require('./access');
+const { resolveWorkspaceAccess } = require('./platformAccess');
+const { recordRequest } = require('./audit');
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -69,12 +69,16 @@ function requireCsrf(req, res, next) {
   return next();
 }
 
-// Resolves the session's active organization to a live membership. The
+// Resolves the session's active organization to the caller's access. The
 // organization always comes from the server-side session, never the client.
 // Every hospital workspace route goes through here, so this is also where an
 // account that may not open workspaces yet is turned away: unverified email, or
 // (staging manual approval) pending or rejected registration. Sign-in, /me,
 // verification and resending stay available.
+//
+// Access is an active membership, or Platform Superuser access (owner-equivalent,
+// accessMode 'platform'); see auth/platformAccess.js. Either way the request is
+// bound to exactly this one organization by bindTenant.
 async function requireOrganization(req, res, next) {
   try {
     const access = accountAccessState(req.user);
@@ -85,26 +89,49 @@ async function requireOrganization(req, res, next) {
       return res.status(403).json({ error: 'No active organization for this account' });
     }
 
-    const [membership, organization] = await Promise.all([
-      Membership.findOne({ user: req.user._id, organization: orgId, status: 'active' }).exec(),
-      Organization.findById(orgId).exec(),
-    ]);
+    // The client names the hospital its page was showing. If the session has
+    // since moved to another hospital (another tab opened or switched one), the
+    // request is refused rather than applied to a hospital the user is not
+    // looking at. The header can only narrow access, never widen it.
+    const expected = req.get('x-organization-id');
+    if (expected && expected !== String(orgId)) {
+      return res.status(409).json({
+        error: 'Your workspace was changed in another tab. Reload this page to continue.',
+        code: 'WORKSPACE_CHANGED',
+      });
+    }
 
-    if (!membership || !organization) {
+    const resolved = await resolveWorkspaceAccess(req.user, orgId);
+    if (resolved.denied === 'suspended') {
+      return res.status(403).json({
+        error: "This hospital's SPIN workspace has been suspended by the SPIN platform team. Contact your hospital administrator or SPIN support.",
+        code: 'ORGANIZATION_SUSPENDED',
+      });
+    }
+    if (resolved.denied) {
       return res.status(403).json({ error: 'You do not have access to this organization' });
     }
-    if (organization.status !== 'active') {
-      return res.status(403).json({ error: 'This organization is suspended' });
-    }
 
-    req.membership = membership;
-    req.organization = organization;
-    req.organizationId = organization._id;
+    // Superuser access carries no Membership document; role is all that
+    // permission checks read from it.
+    req.membership = resolved.accessMode === 'platform'
+      ? { role: resolved.role, user: req.user._id, organization: resolved.organization._id, viaPlatform: true }
+      : resolved.membership;
+    req.accessMode = resolved.accessMode;
+    req.organization = resolved.organization;
+    req.organizationId = resolved.organization._id;
     return next();
   } catch (err) {
     return next(err);
   }
 }
+
+// Records every state-changing workspace request before it runs: who (actor),
+// which hospital, method, path and access mode, completed with the status
+// afterwards (see auth/audit.js). Never the body or query string, so no
+// patient data or tokens enter the audit log. Mounted after
+// requireOrganization, so refused attempts are recorded as well.
+const auditWorkspaceWrites = recordRequest('workspace.write');
 
 // Runs the remainder of the request inside the organization's tenant scope.
 function bindTenant(req, res, next) {
@@ -134,7 +161,7 @@ function readOr(writePermission) {
 
 // The full chain for a tenant-owned API router.
 function tenantRoute(writePermission) {
-  return [requireAuth, requireCsrf, requireOrganization, readOr(writePermission), bindTenant];
+  return [requireAuth, requireCsrf, requireOrganization, auditWorkspaceWrites, readOr(writePermission), bindTenant];
 }
 
 module.exports = {
@@ -143,6 +170,7 @@ module.exports = {
   requireAuth,
   requireCsrf,
   requireOrganization,
+  auditWorkspaceWrites,
   requirePermission,
   bindTenant,
   readOr,

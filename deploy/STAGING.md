@@ -105,9 +105,9 @@ Check the output:
 
 Then sign in at `https://spin-1-qdtk.onrender.com/login` with your email and the
 new password:
-- A founder with no hospital goes straight to the platform console (`/platform`).
-- A founder who also owns a hospital opens that workspace. The console is under
-  the account menu, **Platform admin**.
+- Platform Superusers go straight to the platform console (`/platform`).
+- From a hospital workspace, the console is in the sidebar and the account menu,
+  **Platform console**.
 
 ### Render Shell alternative
 
@@ -128,14 +128,109 @@ node scripts\platformAccount.js bootstrap --email founder@example.com --name "Fo
 
 Then open the printed link to set the password.
 
-`grantPlatformAdmin.js --email <email> --additional` still adds further
-administrators to existing accounts, and `--revoke` removes the role. Inviting
-co-founders from the app is planned for a later stage. Every grant, link and
-revocation is written to the audit log.
+Further superusers are invited from the console (see below).
+`grantPlatformAdmin.js --email <email> --additional` still adds the role from
+the command line, and `--revoke` removes it. Every grant, link and revocation
+is written to the audit log.
+
+## Platform console
+
+`/platform` is for Platform Superusers only. The API refuses everyone else
+(`PLATFORM_ADMIN_REQUIRED`), and its responses are never cached.
+
+| Tab | What it does |
+| --- | --- |
+| Overview | Counts of hospitals, accounts and pending approvals, plus recent platform activity. |
+| Hospitals | Search, filter by status and page through every hospital. **Details** shows owners, staff, record counts and recent audit entries, never interns, units or rotations themselves. **Open workspace** enters the hospital. |
+| Users | Search and page through accounts. Deactivate or reactivate an ordinary account, which signs it out everywhere. Superusers and your own account cannot be deactivated here. |
+| Approvals | Registration review (below). |
+| Superusers | Current superusers, invitations and new invitations. |
+| Audit log | Platform-wide log, filterable by action prefix, by hospital, and to platform activity only. |
+| Settings | Read-only deployment facts (environment, registration and verification mode, whether email is configured). No secrets. |
+
+### Working inside a hospital
+
+**Open workspace** makes that hospital the session's workspace, with owner-level
+rights, and records `platform.workspace_opened`. A blue banner reads
+"Platform Superuser access" with **Back to platform console**.
+
+- Access is one hospital at a time. Every request is checked against the
+  session's hospital only. Ids in the URL, query or body cannot reach another.
+- Every page sends the hospital it is showing (`X-Organization-Id`). If another
+  tab has since opened a different hospital, the server refuses the request
+  with `WORKSPACE_CHANGED` (409) instead of applying it to the wrong hospital.
+  The page then reloads the session.
+- Every change is recorded before it runs. The record holds who, which hospital,
+  method, path, access mode and the final status. If the record cannot be
+  written, the change is refused (`AUDIT_UNAVAILABLE`, 503). Request bodies and
+  query strings are never stored.
+- The hospital's owners see all of this in the hospital's
+  **Settings → Platform Superuser activity**. That includes workspace opens,
+  every change, refused requests, suspension, and superuser actions on their
+  staff's accounts (deactivation, reactivation, approval decisions). Other
+  hospitals never see these entries.
+
+## Inviting another Platform Superuser
+
+Only an existing superuser can invite one. There is no public sign-up for this
+role.
+
+1. Go to **Superusers**, enter the person's email and **your own password**.
+   A wrong password is refused and recorded
+   (`platform.superuser_invitation_denied`).
+2. Delivery depends on email:
+   - **With an email provider** (`RESEND_API_KEY` and `EMAIL_FROM` set): the
+     link is emailed and never shown in the app. Accepting it also verifies the
+     email address.
+   - **Without one (this staging service):** the link is shown **once** to you,
+     the inviter. Hand it to the person directly, not in a shared channel, then
+     click **I have handed it over**. It cannot be shown again. Only a hash is
+     stored. Accepting a hand-delivered link does not mark the email as
+     verified.
+3. The link is valid for 48 hours and works once. Inviting the same email again
+   retires the earlier link. **Revoke** cancels a pending invitation.
+4. The person opens the link:
+   - **New account:** they set their name and password and become a superuser.
+   - **Existing account:** they must first sign in as that same account, then
+     open the link again. A different signed-in account cannot accept it.
+5. Accepting ends every earlier session of that account and starts a fresh one.
+   The grant is recorded before it is made (`platform.superuser_invitation_accepted`).
+   If the record or the save fails, nothing is granted and the link stays usable.
+   An invitation also stops working if its inviter loses superuser status.
+
+## Suspending a hospital
+
+On the hospital's **Details** page, **Suspend** takes an optional reason (up to
+300 characters). That reason **is shown to the hospital's staff**, so write it
+for them.
+
+- Staff of the hospital cannot open it. When they sign in they see "Workspace
+  suspended", the hospital's name and the reason, and any other workspaces they
+  can still open. API calls get `ORGANIZATION_SUSPENDED` (403).
+- Superusers cannot open a suspended hospital either (409). Suspension closes it
+  to everyone.
+- Nothing is deleted. **Reactivate** restores access straight away.
+- Suspension and reactivation are recorded, and the hospital's owners can see
+  both.
+
+## If a superuser account is compromised
+
+Superusers have equal authority, and none can deactivate another from the
+console. To stop one, remove the role from a shell with access to the staging
+database (same PowerShell setup as the password link above):
+
+```powershell
+node scriptsgrantPlatformAdmin.js --email someone@example.com --revoke
+```
+
+Platform access ends on that account's next request. The removal is recorded as
+`platform.admin_revoked`. Then issue a password link for the account if it
+should keep its hospital access, or deactivate it from the console now that it
+is no longer a superuser.
 
 ## Reviewing registrations
 
-`/platform` lists pending, approved and rejected accounts. For each account it
+**Approvals** in the console lists pending, approved and rejected accounts, a page at a time. For each account it
 shows the owner's details and the hospital profile (name, type, department,
 location), never hospital records.
 

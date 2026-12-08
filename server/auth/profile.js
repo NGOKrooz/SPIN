@@ -2,6 +2,7 @@ const Membership = require('../models/Membership');
 const Organization = require('../models/Organization');
 const { permissionsForRole } = require('./permissions');
 const { accountAccessState } = require('./access');
+const { isPlatformSuperuser, resolveWorkspaceAccess } = require('./platformAccess');
 const { verificationMode } = require('../config/authConfig');
 
 // Picks the organization a fresh session should open: the preferred one if the
@@ -17,24 +18,37 @@ async function pickActiveOrganization(userId, preferredOrgId = null) {
   return first ? first.organization : null;
 }
 
+// What a member of a suspended hospital is told about it.
+const suspensionNotice = (org) => ({ name: org.name, reason: org.suspensionReason || null });
+
 // The authenticated-session payload consumed by the frontend.
 async function buildSessionPayload(user, session) {
   const memberships = await Membership.find({ user: user._id, status: 'active' })
-    .populate('organization', 'name shortName slug status')
+    .populate('organization', 'name shortName slug status suspensionReason')
     .sort({ createdAt: 1 })
     .exec();
 
+  // The same decision requireOrganization makes for every workspace request.
   let organization = null;
   let role = null;
+  let accessMode = null;
+  let suspendedOrganization = null;
   if (session.activeOrganization) {
-    const active = memberships.find((m) => m.organization && String(m.organization._id) === String(session.activeOrganization));
-    if (active) {
-      const org = await Organization.findById(session.activeOrganization).exec();
-      if (org && org.status === 'active') {
-        organization = org.toPublicJSON();
-        role = active.role;
-      }
+    const resolved = await resolveWorkspaceAccess(user, session.activeOrganization);
+    if (!resolved.denied) {
+      organization = resolved.organization.toPublicJSON();
+      role = resolved.role;
+      accessMode = resolved.accessMode;
+    } else if (resolved.denied === 'suspended') {
+      // Only reported to someone who could otherwise open it (a member or a superuser).
+      suspendedOrganization = suspensionNotice(resolved.organization);
     }
+  }
+  const activeMemberships = memberships.filter((m) => m.organization);
+  // Signed in with no workspace open because every hospital of theirs is suspended.
+  if (!organization && !suspendedOrganization && activeMemberships.length
+    && activeMemberships.every((m) => m.organization.status === 'suspended')) {
+    suspendedOrganization = suspensionNotice(activeMemberships[0].organization);
   }
 
   return {
@@ -44,15 +58,18 @@ async function buildSessionPayload(user, session) {
     verificationMode: verificationMode(),
     organization,
     role,
+    // 'membership', or 'platform' when a Platform Superuser opened this hospital.
+    accessMode,
+    suspendedOrganization,
+    isPlatformSuperuser: isPlatformSuperuser(user),
     permissions: role ? permissionsForRole(role) : [],
-    memberships: memberships
-      .filter((m) => m.organization)
-      .map((m) => ({
-        organizationId: String(m.organization._id),
-        name: m.organization.name,
-        shortName: m.organization.shortName,
-        role: m.role,
-      })),
+    memberships: activeMemberships.map((m) => ({
+      organizationId: String(m.organization._id),
+      name: m.organization.name,
+      shortName: m.organization.shortName,
+      role: m.role,
+      status: m.organization.status,
+    })),
     csrfToken: session.csrfToken,
   };
 }

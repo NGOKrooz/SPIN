@@ -60,8 +60,10 @@ async function revokeSession(sessionId) {
   await Session.updateOne({ _id: sessionId, revokedAt: null }, { revokedAt: new Date() }).exec();
 }
 
-async function revokeAllUserSessions(userId, { exceptSessionId = null } = {}) {
+// organizationId limits revocation to the sessions that have that hospital open.
+async function revokeAllUserSessions(userId, { exceptSessionId = null, organizationId = null } = {}) {
   const filter = { user: userId, revokedAt: null };
+  if (organizationId) filter.activeOrganization = organizationId;
   if (exceptSessionId) filter._id = { $ne: exceptSessionId };
   await Session.updateMany(filter, { revokedAt: new Date() }).exec();
 }

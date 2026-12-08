@@ -20,7 +20,7 @@ const defaultOrigins = () => (process.env.NODE_ENV === 'production'
 
 // Request headers the frontend sends. X-CSRF-Token carries the session's CSRF
 // token on state-changing requests; without it here, cross-origin preflights fail.
-const allowedHeaders = ['Origin', 'X-Requested-With', 'Content-Type', 'Accept', 'Authorization', 'X-CSRF-Token'];
+const allowedHeaders = ['Origin', 'X-Requested-With', 'Content-Type', 'Accept', 'Authorization', 'X-CSRF-Token', 'X-Organization-Id'];
 
 // Compares origins as scheme://host[:port]: lowercased, no trailing slash
 // (some proxies send "http://localhost:5000/"). A bare host from configuration

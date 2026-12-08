@@ -12,6 +12,7 @@ import {
   UserCog,
   LogOut,
   ChevronDown,
+  ShieldCheck,
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { Button } from './ui/button';
@@ -29,7 +30,7 @@ const navigation = [
 ];
 
 function AccountMenu({ align = 'right' }) {
-  const { user, role, organization, memberships, switchOrganization, logout } = useAuth();
+  const { user, role, organization, memberships, accessMode, switchOrganization, logout } = useAuth();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
@@ -75,7 +76,9 @@ function AccountMenu({ align = 'right' }) {
           <div className="px-3 py-2">
             <p className="truncate font-medium text-gray-900">{user.fullName}</p>
             <p className="truncate text-xs text-gray-500">{user.email}</p>
-            <p className="mt-1 text-xs text-gray-600">{ROLE_LABELS[role] || role} · {organization && organization.shortName}</p>
+            <p className="mt-1 text-xs text-gray-600">
+              {accessMode === 'platform' ? 'Platform Superuser access' : (ROLE_LABELS[role] || role)} · {organization && organization.shortName}
+            </p>
           </div>
           {otherWorkspaces.length > 0 && (
             <div className="border-t border-gray-100 py-1">
@@ -99,8 +102,8 @@ function AccountMenu({ align = 'right' }) {
           )}
           <div className="border-t border-gray-100 py-1">
             {user.isPlatformAdmin && (
-              <Link to="/platform" role="menuitem" className="block rounded px-3 py-1.5 text-gray-700 hover:bg-gray-100" onClick={() => setOpen(false)}>
-                Platform admin
+              <Link to="/platform" role="menuitem" className="block rounded px-3 py-1.5 font-medium text-blue-800 hover:bg-blue-50" onClick={() => setOpen(false)}>
+                Platform console
               </Link>
             )}
             <Link to="/settings" role="menuitem" className="block rounded px-3 py-1.5 text-gray-700 hover:bg-gray-100" onClick={() => setOpen(false)}>
@@ -125,14 +128,40 @@ function AccountMenu({ align = 'right' }) {
   );
 }
 
+// Always visible while a Platform Superuser works inside a hospital they reached
+// through the platform rather than their own membership.
+function PlatformAccessBanner() {
+  const { user, organization, accessMode } = useAuth();
+  if (accessMode !== 'platform' || !organization) return null;
+  return (
+    <div
+      role="status"
+      data-testid="platform-access-banner"
+      className="flex flex-shrink-0 flex-wrap items-center justify-between gap-2 bg-amber-100 px-4 py-2 text-sm text-amber-950 md:pl-[17rem]"
+    >
+      <p className="flex min-w-0 items-center gap-2">
+        <ShieldCheck className="h-4 w-4 flex-shrink-0" aria-hidden="true" />
+        <span className="min-w-0">
+          <strong>Platform Superuser access</strong> to {organization.name} as {user.fullName}. Everything you change here is recorded and visible to this hospital's owners.
+        </span>
+      </p>
+      <Link to="/platform" className="rounded-md bg-amber-900 px-3 py-1 text-xs font-medium text-white hover:bg-amber-800">
+        Back to platform console
+      </Link>
+    </div>
+  );
+}
+
 export default function Layout() {
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const { organization, can } = useAuth();
+  const { organization, can, user } = useAuth();
   const visibleNavigation = navigation.filter((item) => !item.permission || can(item.permission));
+  const isSuperuser = Boolean(user && user.isPlatformAdmin);
 
   return (
     <div className="h-screen-safe-md w-full overflow-visible md:overflow-hidden app-bg flex flex-col">
+      <PlatformAccessBanner />
       {/* Mobile top bar - fixed, never scrolls */}
       <div className="md:hidden flex-shrink-0 z-50 flex h-14 items-center justify-between bg-white/90 px-4 shadow-sm backdrop-blur-md">
         <button
@@ -194,6 +223,16 @@ export default function Layout() {
 
           {/* Navigation */}
           <nav className="flex-1 space-y-1 px-4 py-4">
+            {isSuperuser && (
+              <Link
+                to="/platform"
+                className="mb-3 flex items-center rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-medium text-blue-800 hover:bg-blue-100"
+                onClick={() => setSidebarOpen(false)}
+              >
+                <ShieldCheck className="mr-3 h-5 w-5 flex-shrink-0 text-blue-700" aria-hidden="true" />
+                Platform console
+              </Link>
+            )}
             {visibleNavigation.map((item) => {
               const isActive = location.pathname === item.href;
               return (

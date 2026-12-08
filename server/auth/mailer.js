@@ -101,6 +101,18 @@ function sendInvitation({ to, token, organizationName, inviterName, role }) {
   });
 }
 
+function platformInvitationLink(token) {
+  return `${appUrl()}/accept-platform-invite?token=${encodeURIComponent(token)}`;
+}
+
+function sendPlatformInvitation({ to, token, inviterName, hours }) {
+  return sendMail({
+    to,
+    subject: 'You have been invited to administer the SPIN platform',
+    text: `${inviterName} invited you to become a SPIN Platform Superuser, with full access to every hospital workspace on SPIN.\n\nAccept the invitation: ${platformInvitationLink(token)}\n\nThis invitation expires in ${hours} hours and can be used once. If you did not expect it, ignore this email.`,
+  });
+}
+
 module.exports = {
   isConfigured,
   deliveryAccepted,
@@ -110,6 +122,8 @@ module.exports = {
   sendEmailVerification,
   sendInvitation,
   invitationLink,
+  sendPlatformInvitation,
+  platformInvitationLink,
   getTestOutbox: () => testOutbox,
   clearTestOutbox: () => { testOutbox.length = 0; },
 };

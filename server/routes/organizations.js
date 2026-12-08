@@ -10,6 +10,7 @@ const {
   requireAuth,
   requireCsrf,
   requireOrganization,
+  auditWorkspaceWrites,
   requirePermission,
 } = require('../auth/middleware');
 const { ORG_ROLES, canAssignRole, canManageMember } = require('../auth/permissions');
@@ -38,11 +39,11 @@ function sniffImageType(buffer) {
   return null;
 }
 
-router.use(requireAuth, requireCsrf, requireOrganization);
+router.use(requireAuth, requireCsrf, requireOrganization, auditWorkspaceWrites);
 
 // GET /api/organizations/current
 router.get('/current', (req, res) => {
-  res.json({ organization: req.organization.toPublicJSON(), role: req.membership.role });
+  res.json({ organization: req.organization.toPublicJSON(), role: req.membership.role, accessMode: req.accessMode });
 });
 
 // PATCH /api/organizations/current - hospital details and branding
@@ -205,9 +206,11 @@ router.patch('/current/members/:membershipId', requirePermission('members:manage
 
     await membership.save();
     if (status === 'deactivated') {
-      // Membership is re-checked on every request; revoking sessions also ends any
-      // session that has this organization selected straight away.
-      await revokeAllUserSessions(membership.user);
+      // Membership is re-checked on every request; revoking also ends any session
+      // that has this organization open straight away. The person's sessions in
+      // other hospitals (or a superuser's platform console) are not this
+      // hospital's to end.
+      await revokeAllUserSessions(membership.user, { organizationId: req.organizationId });
     }
     await audit(req, 'organization.member_updated', { target: membership._id, metadata: changes });
     return res.json({ success: true, membershipId: String(membership._id), role: membership.role, status: membership.status });
@@ -289,18 +292,34 @@ router.delete('/current/invitations/:id', requirePermission('members:manage'), a
   }
 });
 
-// GET /api/organizations/current/audit-log
+// GET /api/organizations/current/audit-log[?platformOnly=true][&before=<createdAt of the last entry>]
+// Newest first, 200 per page; pass the last entry's createdAt as before for older ones.
+// This hospital's own entries only, including every action a Platform
+// Superuser took here (viaPlatform) and platform decisions about the hospital
+// (opening its workspace, suspension). Never another hospital's entries.
 router.get('/current/audit-log', requirePermission('organization:manage'), async (req, res, next) => {
   try {
-    const entries = await AuditLog.find({ organization: req.organizationId })
+    const filter = { organization: req.organizationId };
+    if (req.query.platformOnly === 'true') {
+      filter.$or = [{ 'metadata.accessMode': 'platform' }, { action: /^platform\./ }];
+    }
+    const before = req.query.before ? new Date(String(req.query.before)) : null;
+    if (before && !Number.isNaN(before.getTime())) filter.createdAt = { $lt: before };
+    const entries = await AuditLog.find(filter)
       .populate('actor', 'fullName email')
       .sort({ createdAt: -1 })
-      .limit(100)
+      .limit(200)
       .exec();
+    const meta = (e) => e.metadata || {};
+    const requestOf = (e) => e.request || {};
     return res.json(entries.map((e) => ({
       id: String(e._id),
       action: e.action,
       actor: e.actor ? { fullName: e.actor.fullName, email: e.actor.email } : null,
+      viaPlatform: meta(e).accessMode === 'platform' || e.action.startsWith('platform.'),
+      method: requestOf(e).method || null,
+      route: requestOf(e).route || null,
+      status: requestOf(e).status === undefined ? null : requestOf(e).status,
       createdAt: e.createdAt,
     })));
   } catch (err) {

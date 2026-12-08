@@ -1,25 +1,19 @@
 import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Building2, CheckCircle2, Clock, ShieldCheck, XCircle } from 'lucide-react';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card';
-import { Button } from '../components/ui/button';
-import { FormError, inputClass } from '../components/auth/AuthShell';
-import { useAuth, ROLE_LABELS } from '../contexts/AuthContext';
-import { useToast } from '../hooks/use-toast';
-import { platformAPI } from '../services/api';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/card';
+import { Button } from '../../components/ui/button';
+import { FormError, inputClass } from '../../components/auth/AuthShell';
+import { ROLE_LABELS } from '../../contexts/AuthContext';
+import { useToast } from '../../hooks/use-toast';
+import { platformAPI } from '../../services/api';
+import { Pager, formatDateTime, place } from './shared';
 
 const TABS = [
   { key: 'pending', label: 'Pending', icon: Clock },
   { key: 'approved', label: 'Approved', icon: CheckCircle2 },
   { key: 'rejected', label: 'Rejected', icon: XCircle },
 ];
-
-const formatDateTime = (value) => (value
-  ? new Date(value).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-  : '—');
-
-const place = (h) => [h.city, h.state, h.country].filter(Boolean).join(', ');
 
 function HospitalSummary({ hospital }) {
   return (
@@ -121,15 +115,15 @@ function RegistrationCard({ registration, busy, canDecide, onApprove, onReject }
 
 // Platform console: reviews new registrations (staging manual approval).
 // Shows account and hospital profile details only, never hospital records.
-export default function PlatformAdmin() {
-  const { user, organization, logout } = useAuth();
+export default function Registrations() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [tab, setTab] = useState('pending');
+  const [page, setPage] = useState(1);
 
   const { data, isLoading, error } = useQuery({
-    queryKey: ['platform', 'registrations', tab],
-    queryFn: () => platformAPI.listRegistrations(tab),
+    queryKey: ['platform', 'registrations', tab, page],
+    queryFn: () => platformAPI.listRegistrations(tab, page),
   });
 
   const settle = () => queryClient.invalidateQueries({ queryKey: ['platform', 'registrations'] });
@@ -155,70 +149,53 @@ export default function PlatformAdmin() {
   const canDecide = Boolean(data && data.manualApproval);
 
   return (
-    <div className="min-h-screen app-bg">
-      <header className="border-b border-gray-200 bg-white">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="h-5 w-5 text-blue-700" aria-hidden="true" />
-            <h1 className="text-lg font-semibold text-gray-900">SPIN platform administration</h1>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 text-sm">
-            <span className="text-gray-600">{user.email}</span>
-            {organization && (
-              <Button asChild variant="outline" size="sm"><Link to="/">Back to workspace</Link></Button>
-            )}
-            <Button type="button" variant="ghost" size="sm" onClick={() => logout()}>Sign out</Button>
-          </div>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-5xl space-y-4 px-4 py-6">
-        <p className="text-sm text-gray-600">
-          New accounts cannot open any hospital workspace until approved here. Every decision is recorded in the audit log.
+    <div className="space-y-4">
+      <p className="text-sm text-gray-600">
+        New accounts cannot open any hospital workspace until approved here. Every decision is recorded in the audit log.
+      </p>
+      {data && !data.manualApproval && (
+        <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-900" data-testid="manual-approval-off">
+          Manual approval is not enabled on this server: accounts are cleared by email verification, so no decisions can be made here.
         </p>
-        {data && !data.manualApproval && (
-          <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-900" data-testid="manual-approval-off">
-            Manual approval is not enabled on this server: accounts are cleared by email verification, so no decisions can be made here.
-          </p>
-        )}
+      )}
 
-        <div role="tablist" aria-label="Registration status" className="flex flex-wrap gap-2">
-          {TABS.map(({ key, label, icon: Icon }) => (
-            <Button
-              key={key}
-              type="button"
-              role="tab"
-              aria-selected={tab === key}
-              variant={tab === key ? 'hospital' : 'outline'}
-              size="sm"
-              onClick={() => setTab(key)}
-            >
-              <Icon className="mr-1 h-4 w-4" aria-hidden="true" />
-              {label}{counts[key] !== undefined ? ` (${counts[key]})` : ''}
-            </Button>
-          ))}
-        </div>
+      <div role="tablist" aria-label="Registration status" className="flex flex-wrap gap-2">
+        {TABS.map(({ key, label, icon: Icon }) => (
+          <Button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={tab === key}
+            variant={tab === key ? 'hospital' : 'outline'}
+            size="sm"
+            onClick={() => { setTab(key); setPage(1); }}
+          >
+            <Icon className="mr-1 h-4 w-4" aria-hidden="true" />
+            {label}{counts[key] !== undefined ? ` (${counts[key]})` : ''}
+          </Button>
+        ))}
+      </div>
 
-        {isLoading && <p className="text-sm text-gray-600" role="status">Loading registrations…</p>}
-        {error && <FormError message={error.message || 'Could not load registrations'} />}
-        {!isLoading && !error && registrations.length === 0 && (
-          <p className="rounded-md border border-dashed border-gray-300 bg-white p-6 text-center text-sm text-gray-600">
-            No {tab} registrations.
-          </p>
-        )}
-        <div className="space-y-3">
-          {registrations.map((r) => (
-            <RegistrationCard
-              key={r.id}
-              registration={r}
-              busy={busy}
-              canDecide={canDecide}
-              onApprove={(reg) => approve.mutate(reg)}
-              onReject={(reg, reason) => reject.mutate({ r: reg, reason })}
-            />
-          ))}
-        </div>
-      </main>
+      {isLoading && <p className="text-sm text-gray-600" role="status">Loading registrations…</p>}
+      {error && <FormError message={error.message || 'Could not load registrations'} />}
+      {!isLoading && !error && registrations.length === 0 && (
+        <p className="rounded-md border border-dashed border-gray-300 bg-white p-6 text-center text-sm text-gray-600">
+          No {tab} registrations.
+        </p>
+      )}
+      <div className="space-y-3">
+        {registrations.map((r) => (
+          <RegistrationCard
+            key={r.id}
+            registration={r}
+            busy={busy}
+            canDecide={canDecide}
+            onApprove={(reg) => approve.mutate(reg)}
+            onReject={(reg, reason) => reject.mutate({ r: reg, reason })}
+          />
+        ))}
+      </div>
+      {data && <Pager data={{ total: counts[tab], page: data.page, pageSize: data.pageSize }} onPage={setPage} />}
     </div>
   );
 }

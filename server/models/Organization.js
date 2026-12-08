@@ -22,6 +22,10 @@ const OrganizationSchema = new mongoose.Schema({
     updatedAt: { type: Date, default: null },
   },
   status: { type: String, enum: ['active', 'suspended'], default: 'active' },
+  // Set by a Platform Superuser from the platform console (routes/platform.js).
+  suspendedAt: { type: Date, default: null },
+  suspendedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  suspensionReason: { type: String, default: null, trim: true },
   settings: {
     dashboardTitle: { type: String, default: 'Internship Scheduler' },
     timezone: { type: String, default: 'Africa/Lagos' },

@@ -39,7 +39,7 @@ function routeInventory(app) {
   };
   walk(app._router.stack, '');
   return routes.filter(([, p]) => p.startsWith('/api/') && !p.includes('*')
-    && !/^\/api\/(health|config|auth\/|invitations\/|public\/|platform\/)/.test(p));
+    && !/^\/api\/(health|config|auth\/|invitations\/|platform-invitations\/|public\/|platform\/)/.test(p));
 }
 
 describe('staging manual approval', () => {

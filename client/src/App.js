@@ -3,7 +3,15 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import { Toaster } from './components/ui/toaster';
 import Layout from './components/Layout';
 import { RequireAuth, PublicOnly, RequirePermission, RequirePlatformAdmin } from './components/auth/RouteGuards';
-import PlatformAdmin from './pages/PlatformAdmin';
+import PlatformLayout from './pages/platform/PlatformLayout';
+import PlatformOverview from './pages/platform/Overview';
+import PlatformHospitals from './pages/platform/Hospitals';
+import PlatformHospitalDetail from './pages/platform/HospitalDetail';
+import PlatformUsers from './pages/platform/Users';
+import PlatformRegistrations from './pages/platform/Registrations';
+import PlatformSuperusers from './pages/platform/Superusers';
+import PlatformAuditLog from './pages/platform/AuditLog';
+import PlatformSettings from './pages/platform/PlatformSettings';
 import Dashboard from './pages/Dashboard';
 import Interns from './pages/Interns';
 import Units from './pages/Units';
@@ -20,6 +28,7 @@ import ForgotPassword from './pages/auth/ForgotPassword';
 import ResetPassword from './pages/auth/ResetPassword';
 import VerifyEmail from './pages/auth/VerifyEmail';
 import AcceptInvite from './pages/auth/AcceptInvite';
+import AcceptPlatformInvite from './pages/auth/AcceptPlatformInvite';
 
 function App() {
   return (
@@ -34,9 +43,19 @@ function App() {
         <Route path="reset-password" element={<ResetPassword />} />
         <Route path="verify-email" element={<VerifyEmail />} />
         <Route path="accept-invite" element={<AcceptInvite />} />
+        <Route path="accept-platform-invite" element={<AcceptPlatformInvite />} />
 
-        {/* Platform console: no hospital workspace required. */}
-        <Route path="platform" element={<RequirePlatformAdmin><PlatformAdmin /></RequirePlatformAdmin>} />
+        {/* Platform console (Platform Superusers): no hospital workspace required. */}
+        <Route path="platform" element={<RequirePlatformAdmin><PlatformLayout /></RequirePlatformAdmin>}>
+          <Route index element={<PlatformOverview />} />
+          <Route path="hospitals" element={<PlatformHospitals />} />
+          <Route path="hospitals/:hospitalId" element={<PlatformHospitalDetail />} />
+          <Route path="users" element={<PlatformUsers />} />
+          <Route path="registrations" element={<PlatformRegistrations />} />
+          <Route path="superusers" element={<PlatformSuperusers />} />
+          <Route path="audit" element={<PlatformAuditLog />} />
+          <Route path="settings" element={<PlatformSettings />} />
+        </Route>
 
         <Route element={<RequireAuth />}>
           <Route path="/" element={<Layout />}>
